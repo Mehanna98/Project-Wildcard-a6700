@@ -370,6 +370,15 @@ class WildcardV2UpgradesTests(unittest.TestCase):
         self.assertIn(b"Exit S&Q\x00", menu_bin)
         self.assertIn(b"a6700_apply_og_ddx\x00", menu_bin)
         self.assertIn(b"a6700_apply_og_ddx\x00", looks_bin)
+        self.assertIn(b"a6700_apply_dmmyc\x00", menu_bin)
+        self.assertIn(b"a6700_apply_dmmyc\x00", looks_bin)
+        # Verify 50p/60p 21-buffer playback sites (ycpool + underflow + dmmyc) & smooth bounce logger
+        wp_menu = (REPO_ROOT / "wildpilot" / "pilot" / "pilot_wildcard_menu.so").read_bytes()
+        for blob_name, blob in (("og_menu", menu_bin), ("wildpilot_menu", wp_menu)):
+            self.assertIn(bytes([0xe9, 0x82, 0x5d, 0x11]), blob, f"{blob_name} missing 50p YC pool cutoff")
+            self.assertIn(bytes([0x1f, 0x0d, 0x00, 0x71]), blob, f"{blob_name} missing 50p underflow tolerance")
+        self.assertIn(b"WILDCARD_OG_START\x00", wp_menu)
+        self.assertIn(b"WILDCARD_OG_DONE\x00", wp_menu)
         # Verify exact Sony factory slot 28 & 29 constants (Issue #12 / PR #13) are present
         s28 = bytes([0xe5, 0xff, 0x09, 0x00, 0xe5, 0xff, 0x09, 0x00, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff])
         s29 = bytes([0xd9, 0xff, 0x0b, 0x00, 0xd9, 0xff, 0x0b, 0x00, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff])

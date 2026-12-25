@@ -25,6 +25,7 @@
  */
 #include "pilot.h"
 #include "a6700_og_patch_spec.h"
+#include "a6700_dmmyc_spec.h"
 #include "a6700_sd_bypass_spec.h"
 #include "a6700_cine_ei_compact.h"
 #include "a6700_ftp_compact.h"
@@ -146,7 +147,12 @@ static const u8 APPFW_PLT_DLSYM_PROL[16] = {
 #define APPFW_SEQ_IS_RUNNING_OFF    0x32C7694ULL
 #define APPFW_SYSMODE_OFF           0x8D2E298ULL /* 2=REC_STILL, 3=REC_MOVIE, 4=PLAY_STILL, 5=PLAY_MOVIE */
 #define APPFW_MOVIE_REC_STATE_OFF   0x8D3E104ULL /* 0=idle, non-zero=recording */
+#define APPFW_MOVIE_REC_STATE2_OFF  0x8D3E114ULL /* 0xa19 movie_recording_state_2nd */
+#define APPFW_MOVIE_REC_HAITA_OFF   0x8D3E124ULL /* 0xa1a movie_recording_state_haita (2=standby, 1=rec) */
+#define APPFW_MOVIE_REC_STARTED_OFF 0x8D3E134ULL /* 0xa1b is_started_sequence_start_movie_recording */
 #define APPFW_SEQ_ID_MODE_TRANS     0x25U
+#define APPFW_SEQ_ID_PS_START       0x38U
+#define APPFW_SEQ_ID_PS_END         0x39U
 #define APPFW_SEQ_ID_MOVIE_FMT      0xCAU
 #define APPFW_SEQ_ID_DISP_UPDATE    0x32FU
 
@@ -350,6 +356,30 @@ static void pilot_log_main(const char *msg) {
         g_pilot_api->log && g_pilot_api->log->print && msg && *msg) {
         (void)g_pilot_api->log->print(msg);
     }
+}
+static u32 log_append_str(char *dst, u32 pos, u32 cap, const char *s) {
+    if (!s) return pos;
+    while (*s && pos + 1U < cap) dst[pos++] = *s++;
+    return pos;
+}
+static u32 log_append_u32(char *dst, u32 pos, u32 cap, u32 v) {
+    char b[16]; int i = 15; b[i--] = 0;
+    if (!v) b[i--] = '0';
+    while (v && i >= 0) { b[i--] = (char)('0' + (int)(v % 10U)); v /= 10U; }
+    return log_append_str(dst, pos, cap, &b[i + 1]);
+}
+static void pilot_log_kv(const char *tag,
+                         const char *k1, u32 v1, const char *k2, u32 v2,
+                         const char *k3, u32 v3, const char *k4, u32 v4) {
+    char buf[160];
+    u32 pos = 0;
+    pos = log_append_str(buf, pos, sizeof(buf), tag);
+    if (k1) { pos = log_append_str(buf, pos, sizeof(buf), " "); pos = log_append_str(buf, pos, sizeof(buf), k1); pos = log_append_str(buf, pos, sizeof(buf), "="); pos = log_append_u32(buf, pos, sizeof(buf), v1); }
+    if (k2) { pos = log_append_str(buf, pos, sizeof(buf), " "); pos = log_append_str(buf, pos, sizeof(buf), k2); pos = log_append_str(buf, pos, sizeof(buf), "="); pos = log_append_u32(buf, pos, sizeof(buf), v2); }
+    if (k3) { pos = log_append_str(buf, pos, sizeof(buf), " "); pos = log_append_str(buf, pos, sizeof(buf), k3); pos = log_append_str(buf, pos, sizeof(buf), "="); pos = log_append_u32(buf, pos, sizeof(buf), v3); }
+    if (k4) { pos = log_append_str(buf, pos, sizeof(buf), " "); pos = log_append_str(buf, pos, sizeof(buf), k4); pos = log_append_str(buf, pos, sizeof(buf), "="); pos = log_append_u32(buf, pos, sizeof(buf), v4); }
+    buf[pos] = 0;
+    pilot_log_main(buf);
 }
 static void flush_result(void) {
     if (!g_pilot_api || !g_pilot_api->mlog || !g_pilot_api->mlog->print) {
@@ -595,6 +625,8 @@ static u32 g_dmm_base;
 static volatile int g_init_done;
 static volatile int g_cp_ready;
 static volatile int g_dmm_ok;
+static volatile u32 g_og_fail_stage;
+static volatile u32 g_dmmyc_ok;
 
 /* Transient CP/av-cam session state (only live while a patch/probe runs) */
 static u8 *g_cp_buf;
@@ -762,6 +794,119 @@ static u32 locate_dmmcfg_base(void) {
     }
     return 0U;
 }
+static int cp_is_dmm_key_busy(u32 key) {
+    u8 *p_eh = cp_dma_read_span(0x019D7BCCU, 4U, 0, 0);
+    if (!p_eh) return -1;
+    u32 ext_hash = rd_u32(p_eh);
+    if (ext_hash < OG_CP_LO || (ext_hash + key * 8U + 8U) > OG_CP_HI) return -1;
+    u8 *p_hk = cp_dma_read_span(ext_hash + key * 8U, 4U, 0, 0);
+    if (!p_hk) return -1;
+    return (rd_u32(p_hk) != 0U) ? 1 : 0;
+}
+static int cp_is_dmm_key_busy_standalone(u32 key) {
+    u32 dmm_handle = 0;
+    g_cp_phys = g_dmm_alloc(CP_PAGE, &dmm_handle);
+    if (!g_cp_phys || (g_cp_phys & 0x3FULL) || g_cp_phys < RAM_LO || (g_cp_phys + CP_PAGE) > RAM_HI) {
+        if (dmm_handle) g_dmm_free(dmm_handle);
+        return -1;
+    }
+    i64 cp_fd = sys_open("/dev/mem", O_RDWR_SYNC, 0);
+    if (cp_fd < 0) { g_dmm_free(dmm_handle); return -1; }
+    u64 cp_lead = g_cp_phys & 0xFFFULL;
+    u64 cp_maplen = (cp_lead + CP_PAGE + 0xFFFULL) & ~0xFFFULL;
+    i64 cp_map = sys_mmap_rw(cp_fd, cp_maplen, g_cp_phys - cp_lead);
+    if (cp_map == -1) { sys_close(cp_fd); g_dmm_free(dmm_handle); return -1; }
+    g_cp_buf = (u8 *)cp_map + cp_lead;
+    int busy = cp_is_dmm_key_busy(key);
+    sys_munmap((void *)cp_map, cp_maplen);
+    sys_close(cp_fd);
+    g_dmm_free(dmm_handle);
+    g_cp_buf = 0;
+    return busy;
+}
+
+/* ---- CP DMM div#67 (mem_id 0x369, key 0x04AB) 21x14.50MB 50p/60p Playback Fix ---- *
+ * Pure CP data DMA (zero sensor/UIPC flash). Requires active CP DMA session (g_cp_buf). */
+static int pb_apply_dmmyc(int enable) {
+    const u8 *term_to = enable ? DMMYC_TERM_TARGET : DMMYC_REC_STOCK;
+    const u8 *sz_from = enable ? DMMYC_SZ_STOCK    : DMMYC_SZ_TARGET;
+    const u8 *sz_to   = enable ? DMMYC_SZ_TARGET   : DMMYC_SZ_STOCK;
+
+    /* Fast idempotency check */
+    u8 *pt = cp_dma_read_span(DMMYC_TERM_ADDR, 20U, 0, 0);
+    if (!pt) return 0;
+    int already = mem_eq(pt, term_to, 20U);
+    for (u32 i = 0; i < DMMYC_UNIT_COUNT && already; i++) {
+        u8 *ps = cp_dma_read_span(DMMYC_SZ_ADDRS[i], 4U, 0, 0);
+        if (!ps || !mem_eq(ps, sz_to, 4U)) already = 0;
+    }
+    if (already) return 1;
+
+    /* Never resize div#67 while key 0x04AB is live in active movie playback */
+    if (cp_is_dmm_key_busy(DMMYC_BUSY_KEY) != 0) return 0;
+
+    /* Guard-verify all 9 div#67 records + all 3 parent 102MB pool descriptors */
+    for (u32 k = 0; k < DMMYC_REC_COUNT; k++) {
+        u8 *pr = cp_dma_read_span(DMMYC_REC_BASE + k * DMMYC_REC_STRIDE, 20U, 0, 0);
+        if (!pr) return 0;
+        if (k < DMMYC_UNIT_COUNT) {
+            for (u32 j = 0; j < 20U; j++) {
+                if (j >= 12U && j < 16U) continue;
+                if (pr[j] != DMMYC_REC_STOCK[j]) return 0;
+            }
+            if (!mem_eq(pr + 12U, sz_from, 4U) && !mem_eq(pr + 12U, sz_to, 4U)) return 0;
+        } else if (k == DMMYC_UNIT_COUNT) {
+            if (!mem_eq(pr, DMMYC_REC_STOCK, 20U) && !mem_eq(pr, DMMYC_TERM_TARGET, 20U)) return 0;
+        } else {
+            if (!mem_eq(pr, DMMYC_TERM_TARGET, 20U)) return 0;
+        }
+    }
+    for (u32 k = 0; k < 3U; k++) {
+        u8 *pp = cp_dma_read_span(DMMYC_PARENT_ADDRS[k], 20U, 0, 0);
+        if (!pp || !mem_eq(pp, DMMYC_PARENT_STOCK, 20U)) return 0;
+    }
+
+    /* Strict safe order so bank usage NEVER exceeds 102 MiB at any step */
+    if (enable) {
+        if (!cp_dma_write_contig(DMMYC_TERM_ADDR, DMMYC_TERM_TARGET, 20U)) return 0;
+        for (u32 i = 0; i < DMMYC_UNIT_COUNT; i++) {
+            if (!cp_dma_write_contig(DMMYC_SZ_ADDRS[i], DMMYC_SZ_TARGET, 4U)) {
+                for (u32 r = 0; r < i; r++)
+                    (void)cp_dma_write_contig(DMMYC_SZ_ADDRS[r], DMMYC_SZ_STOCK, 4U);
+                (void)cp_dma_write_contig(DMMYC_TERM_ADDR, DMMYC_REC_STOCK, 20U);
+                return 0;
+            }
+        }
+    } else {
+        for (u32 i = 0; i < DMMYC_UNIT_COUNT; i++) {
+            if (!cp_dma_write_contig(DMMYC_SZ_ADDRS[i], DMMYC_SZ_STOCK, 4U)) return 0;
+        }
+        if (!cp_dma_write_contig(DMMYC_TERM_ADDR, DMMYC_REC_STOCK, 20U)) return 0;
+    }
+    return 1;
+}
+static int pb_apply_dmmyc_standalone(int enable) {
+    u32 dmm_handle = 0;
+    g_cp_phys = g_dmm_alloc(CP_PAGE, &dmm_handle);
+    if (!g_cp_phys || (g_cp_phys & 0x3FULL) || g_cp_phys < RAM_LO || (g_cp_phys + CP_PAGE) > RAM_HI) {
+        if (dmm_handle) g_dmm_free(dmm_handle);
+        return 0;
+    }
+    i64 cp_fd = sys_open("/dev/mem", O_RDWR_SYNC, 0);
+    if (cp_fd < 0) { g_dmm_free(dmm_handle); return 0; }
+    u64 cp_lead = g_cp_phys & 0xFFFULL;
+    u64 cp_maplen = (cp_lead + CP_PAGE + 0xFFFULL) & ~0xFFFULL;
+    i64 cp_map = sys_mmap_rw(cp_fd, cp_maplen, g_cp_phys - cp_lead);
+    if (cp_map == -1) { sys_close(cp_fd); g_dmm_free(dmm_handle); return 0; }
+    g_cp_buf = (u8 *)cp_map + cp_lead;
+    int ok = pb_apply_dmmyc(enable);
+    sys_munmap((void *)cp_map, cp_maplen);
+    sys_close(cp_fd);
+    g_dmm_free(dmm_handle);
+    g_cp_buf = 0;
+    return ok;
+}
+
 static int ensure_dmm57f_expanded(void) {
     u32 base = locate_dmmcfg_base();
     if (!base) return 0;
@@ -773,14 +918,7 @@ static int ensure_dmm57f_expanded(void) {
         else if (!mem_eq(p, OG_DMM_SITES[i].target, 4U)) return 0;
     }
     if (!need_write) return 1;
-    u8 *p_eh = cp_dma_read_span(0x019D7BCCU, 4U, 0, 0);
-    if (p_eh) {
-        u32 ext_hash = rd_u32(p_eh);
-        if (ext_hash >= OG_CP_LO && (ext_hash + 0x57fU * 8U + 8U) <= OG_CP_HI) {
-            u8 *p_h57f = cp_dma_read_span(ext_hash + 0x57fU * 8U, 4U, 0, 0);
-            if (p_h57f && rd_u32(p_h57f) != 0U) return 0; /* already divided! */
-        }
-    }
+    if (cp_is_dmm_key_busy(0x57FU) != 0) return 0; /* already divided! */
     for (u32 i = 0; i < OG_DMM_SITE_COUNT; i++) {
         if (!cp_dma_write_contig(base + OG_DMM_SITES[i].off, OG_DMM_SITES[i].target, 4U)) return 0;
     }
@@ -1256,46 +1394,56 @@ static int ddx_apply(int enable) {
 
 static int og_run_toggle_atomic(int enable) {
     int ok = 0;
+    u32 stage = 1U;
     u32 dmm_handle = 0;
     g_cp_phys = g_dmm_alloc(CP_PAGE, &dmm_handle);
     if (!g_cp_phys || (g_cp_phys & 0x3FULL) || g_cp_phys < RAM_LO || (g_cp_phys + CP_PAGE) > RAM_HI) {
         if (dmm_handle) g_dmm_free(dmm_handle);
+        g_og_fail_stage = stage;
         return 0;
     }
+    stage = 2U;
     i64 cp_fd = sys_open("/dev/mem", O_RDWR_SYNC, 0);
-    if (cp_fd < 0) { g_dmm_free(dmm_handle); return 0; }
+    if (cp_fd < 0) { g_dmm_free(dmm_handle); g_og_fail_stage = stage; return 0; }
     u64 cp_lead = g_cp_phys & 0xFFFULL;
     u64 cp_maplen = (cp_lead + CP_PAGE + 0xFFFULL) & ~0xFFFULL;
     i64 cp_map = sys_mmap_rw(cp_fd, cp_maplen, g_cp_phys - cp_lead);
-    if (cp_map == -1) { sys_close(cp_fd); g_dmm_free(dmm_handle); return 0; }
+    if (cp_map == -1) { sys_close(cp_fd); g_dmm_free(dmm_handle); g_og_fail_stage = stage; return 0; }
     g_cp_buf = (u8 *)cp_map + cp_lead;
 
+    stage = 3U;
     i64 av_fd = sys_open("/dev/mem", O_RDWR, 0);
     if (av_fd < 0) {
-        sys_munmap((void *)cp_map, cp_maplen); sys_close(cp_fd); g_dmm_free(dmm_handle); return 0;
+        sys_munmap((void *)cp_map, cp_maplen); sys_close(cp_fd); g_dmm_free(dmm_handle); g_og_fail_stage = stage; return 0;
     }
     i64 av_map_raw = sys_mmap_rw(av_fd, OG_AVCAM_PATCH_MAP_HI, OG_AVCAM_PHYS);
     if (av_map_raw == -1) {
-        sys_close(av_fd); sys_munmap((void *)cp_map, cp_maplen); sys_close(cp_fd); g_dmm_free(dmm_handle); return 0;
+        sys_close(av_fd); sys_munmap((void *)cp_map, cp_maplen); sys_close(cp_fd); g_dmm_free(dmm_handle); g_og_fail_stage = stage; return 0;
     }
     u8 *av_map = (u8 *)av_map_raw;
+    stage = 4U;
     if (!pb_map_all(av_fd)) goto out_unmap;
 
-    /* Guard check: 3 CP code pages + 3 PB code pages (mapped + kview) + 56B PB data guard */
+    /* Guard check: 3 CP code pages + 6 PB code pages (mapped + kview) + 56B PB data guard */
+    stage = 5U;
     for (u32 i = 0; i < 3U; i++) {
         u8 *p = cp_dma_read_span(OG_ID_PAGES[i].cp_va, CP_PAGE, 0, 0);
         u8 dig[32];
         if (!p || (sha_buf(p, CP_PAGE, dig), !mem_eq(dig, OG_ID_PAGES[i].sha256, 32U))) goto out_unmap;
     }
+    stage = 6U;
     if (!pb_verify_guards(av_fd)) goto out_unmap;
 
     /* Ensure DmmCfg 0x57f = 0x016D5A00 when enabling (handles warm-sleep CP reset too!) */
+    stage = 7U;
     if (enable && !ensure_dmm57f_expanded()) goto out_unmap;
 
     int is_pal = g_is_pal;
+    stage = 8U;
     if (is_pal < 0) goto out_unmap;
 
     /* PASS 1: Dry-verify every site is strictly STOCK or TARGET before writing 1 byte */
+    stage = 9U;
     for (u32 i = 0; i < OG_CP_CELL_COUNT; i++) {
         const struct og_cp_cell *c = &OG_CP_CELLS[i];
         u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
@@ -1314,6 +1462,7 @@ static int og_run_toggle_atomic(int enable) {
         int is_desq = (i >= 1U && p && mem_eq(p, DESQ_LCD_M1_RECT, 8U));
         if (!p || (!mem_eq(p, c->stock, c->len) && !mem_eq(p, c->target, c->len) && !is_desq)) goto out_unmap;
     }
+    stage = 10U;
     for (u32 i = 0; i < OG_ISP_REC_COUNT; i++) {
         const struct og_isp_rec *r = &OG_ISP_RECS[i];
         if (r->pal_only && !is_pal) continue;
@@ -1321,6 +1470,7 @@ static int og_run_toggle_atomic(int enable) {
         u8 dig[32];
         if (!p || (sha_buf(p, 3000ULL, dig), !mem_eq(dig, r->stock_sha, 32U) && !mem_eq(dig, r->target_sha, 32U))) goto out_unmap;
     }
+    stage = 11U;
     for (u32 i = 0; i < OG_COL1_DRV_COUNT; i++) {
         const struct og_col1_drv *d = &OG_COL1_DRVS[i];
         u8 *p = cp_dma_read_span(d->cp_va, CP_DRVPARAM_LEN, 0, 0);
@@ -1341,6 +1491,7 @@ static int og_run_toggle_atomic(int enable) {
         if (!pS || !mem_eq(pS, OG_SIZETBL_GUARD0, 8U) || !mem_eq(pS + 12U, OG_SIZETBL_GUARD1, 4U)) goto out_unmap;
         if (!mem_eq(pS + 8U, OG_SIZETBL_OLD, 4U) && !mem_eq(pS + 8U, OG_SIZETBL_NEW, 4U)) goto out_unmap;
     }
+    stage = 12U;
     for (u32 i = 0; i < OG_LIBMPR_SITE_COUNT; i++) {
         const struct og_mp_site *s = &OG_LIBMPR_SITES[i];
         u64 va = find_mapped_slice("/libmpr.so", s->file_off, s->len, 1u, 0, 0, 0);
@@ -1356,14 +1507,17 @@ static int og_run_toggle_atomic(int enable) {
         const u8 *cur = av_map + off;
         if (!mem_eq(cur, OG_H2160_BYTES, len) && !mem_eq(cur, OG_H2560_BYTES, len)) goto out_unmap;
     }
+    stage = 13U;
     if (!pb_dry_check_sites()) goto out_unmap;
 
     /* PASS 2: Strict hardware dependency order!
-     *   Enabling  (enable==1): cold AP (M19 + PB code->data) FIRST, then live CP (cells -> ISP/Drv -> DDX -> SizeTbl LAST)
-     *   Disabling (enable==0): live CP in REVERSE (SizeTbl -> DDX -> ISP/Drv -> cells) FIRST, then PB (data->code) + AP M19 */
+     *   Enabling  (enable==1): cold AP (M19 + PB code->data) FIRST, then live CP (dmmyc -> cells -> ISP/Drv -> DDX -> SizeTbl LAST)
+     *   Disabling (enable==0): live CP in REVERSE (SizeTbl -> DDX -> ISP/Drv -> cells -> dmmyc) FIRST, then PB (data->code) + AP M19 */
+    stage = 14U;
     if (enable) {
         if (!og_write_ap_m19(1, av_map)) goto out_unmap;
         pb_write_sites(1);
+        g_dmmyc_ok = (u32)pb_apply_dmmyc(1); /* 21x14.50MB 50p/60p playback YC pool */
         if (!og_write_cp_cells(1, is_pal) || !og_write_cp_isp_drv(1, is_pal)) goto out_unmap;
         (void)ddx_apply(1); /* non-fatal dynamic per-camera hot-pixel fix (#7) */
         if (!og_write_cp_sizetbl(1)) goto out_unmap;
@@ -1371,25 +1525,30 @@ static int og_run_toggle_atomic(int enable) {
         if (!og_write_cp_sizetbl(0)) goto out_unmap;
         if (g_ddx_plan.active) (void)ddx_apply(0);
         if (!og_write_cp_isp_drv(0, is_pal) || !og_write_cp_cells(0, is_pal)) goto out_unmap;
+        g_dmmyc_ok = (u32)pb_apply_dmmyc(0);
         pb_write_sites(0);
         if (!og_write_ap_m19(0, av_map)) goto out_unmap;
     }
 
     /* PASS 3: Verify key sites end-to-end incl. pread64 kernel view! */
+    stage = 15U;
     if (!pb_verify_sites(av_fd, enable)) goto out_unmap;
     for (u32 i = 0; i < OG_AVCAM_BLOB_COUNT; i++) {
         const struct og_av_patch *p = &OG_AVCAM_BLOBS[i];
         const u8 *want = enable ? p->target : p->stock;
         if (!av_kview_eq(av_fd, p->file_off, want, p->len)) goto out_unmap;
     }
+    stage = 16U;
     {
         const u8 *want = enable ? OG_SIZETBL_NEW : OG_SIZETBL_OLD;
         u8 *pS = cp_dma_read_span(OG_SIZETBL_SITE_VA, 4U, 0, 0);
         if (!pS || !mem_eq(pS, want, 4U)) goto out_unmap;
     }
+    stage = 0U;
     ok = 1;
 
 out_unmap:
+    g_og_fail_stage = stage;
     pb_unmap_all();
     sys_munmap((void *)av_map_raw, OG_AVCAM_PATCH_MAP_HI);
     sys_close(av_fd);
@@ -1846,14 +2005,19 @@ static int pb_run_toggle_atomic(int enable) {
     u64 mva = find_mapped_slice("/libmpr.so", ms->file_off, ms->len, 1u, 0, 0, 0);
     if (!mva || (!mem_eq((const u8 *)mva, ms->stock, ms->len) && !mem_eq((const u8 *)mva, ms->target, ms->len))) goto out_pb;
 
-    /* Safe hardware order: enable = libmpr -> PB(code->data); disable = PB(data->code) -> libmpr */
+    /* Safe hardware order: enable = libmpr -> PB(code->data) -> dmmyc; disable = dmmyc -> PB(data->code) -> libmpr */
     if (enable && !mem_eq((const u8 *)mva, ms->target, ms->len) && !cow_write_libmpr(ms->file_off, ms->target, ms->len))
         goto out_pb;
+    if (!enable && __atomic_load_n(&g_cp_ready, __ATOMIC_ACQUIRE))
+        g_dmmyc_ok = (u32)pb_apply_dmmyc_standalone(0);
     pb_write_sites(enable);
+    if (enable && __atomic_load_n(&g_cp_ready, __ATOMIC_ACQUIRE))
+        g_dmmyc_ok = (u32)pb_apply_dmmyc_standalone(1);
     if (!enable && !mem_eq((const u8 *)mva, ms->stock, ms->len) && !cow_write_libmpr(ms->file_off, ms->stock, ms->len))
         goto out_pb;
 
     ok = pb_verify_sites(av_fd, enable);
+    pilot_log_kv("WILDCARD_PB", "en", (u32)enable, "ok", (u32)ok, "dmmyc", g_dmmyc_ok, 0, 0);
 
 out_pb:
     pb_unmap_all();
@@ -1889,7 +2053,27 @@ static u32 read_sysmode(void) {
     return g_appfw_base ? *(const volatile u32 *)(g_appfw_base + APPFW_SYSMODE_OFF) : 0U;
 }
 static int og_is_recording(void) {
-    return (g_appfw_base && *(const volatile u32 *)(g_appfw_base + APPFW_MOVIE_REC_STATE_OFF) != 0U) ? 1 : 0;
+    if (!g_appfw_base) return 0;
+    u32 r0 = *(const volatile u32 *)(g_appfw_base + APPFW_MOVIE_REC_STATE_OFF);
+    u32 r1 = *(const volatile u32 *)(g_appfw_base + APPFW_MOVIE_REC_STATE2_OFF);
+    u32 r2 = *(const volatile u32 *)(g_appfw_base + APPFW_MOVIE_REC_HAITA_OFF);
+    u32 r3 = *(const volatile u32 *)(g_appfw_base + APPFW_MOVIE_REC_STARTED_OFF);
+    return (r0 != 0U || r1 != 0U || (r2 != 0U && r2 != 2U) || r3 != 0U) ? 1 : 0;
+}
+static int run_appfw_seq(u32 seq_id) {
+    if (!g_appfw_base || !g_usleep) return 0;
+    typedef void *(*get_seq_mgr_fn)(void);
+    typedef void  (*start_seq_fn)(void *mgr, u32 seq_id, void *arg);
+    typedef void *(*find_pending_fn)(void *mgr, u32 seq_id);
+    void *mgr = ((get_seq_mgr_fn)(g_appfw_base + APPFW_GET_SEQ_MGR_OFF))();
+    if (!mgr) return 0;
+    start_seq_fn    start_s      = (start_seq_fn)(g_appfw_base + APPFW_SEQ_SET_MOVIE_FMT_OFF);
+    find_pending_fn find_pending = (find_pending_fn)(g_appfw_base + APPFW_SEQ_FIND_PENDING_OFF);
+    start_s(mgr, seq_id, 0);
+    g_usleep(30000U);
+    for (u32 w = 0U; w < 60U && find_pending(mgr, seq_id); w++)
+        g_usleep(30000U);
+    return (find_pending(mgr, seq_id) == 0) ? 1 : 0;
 }
 static int run_mode_transition(u32 target_sysmode) {
     if (!g_appfw_base || !g_usleep) return 0;
@@ -1916,25 +2100,76 @@ static int run_mode_transition(u32 target_sysmode) {
     return (find_pending(mgr, APPFW_SEQ_ID_MODE_TRANS) == 0 && read_sysmode() == target_sysmode) ? 1 : 0;
 }
 
-/* Smooth Open Gate ON/OFF: if enabling while booted in Video mode (dmm57f not yet expanded),
- * automatically bounces REC_MOVIE (3) -> PLAY_STILL (4) -> expand+apply -> REC_MOVIE (3)! */
+/* Smooth Open Gate ON/OFF (adapted from verified Pilot prepare_al_dmm + leave_playback_mode):
+ * Whenever in REC_MOVIE (3) or CP DMM 0x57f is divided, retries REC_MOVIE (3) -> PLAY_STILL (4)
+ * up to 3x (350 ms settle), waits for ext_hash[0x57f] == 0 (250 ms + up to 1.5 s poll), applies
+ * all Open Gate + 50p playback patches atomically, and returns cleanly to REC_MOVIE (3) up to 3x! */
 static int og_toggle_smooth(int enable) {
-    if (og_is_recording()) return 0;
+    if (og_is_recording()) {
+        pilot_log_kv("WILDCARD_OG_ABORT", "en", (u32)enable, "reason", 1U, "sm", read_sysmode(), 0, 0);
+        return 0;
+    }
+    u32 orig_sm = read_sysmode();
+    int busy57f = cp_is_dmm_key_busy_standalone(0x57FU);
+    int dmm_was_ok = __atomic_load_n(&g_dmm_ok, __ATOMIC_ACQUIRE);
+    pilot_log_kv("WILDCARD_OG_START", "en", (u32)enable, "sm", orig_sm,
+                 "b57f", (busy57f < 0) ? 9U : (u32)busy57f, "dmm", (u32)dmm_was_ok);
+
     int bounced = 0;
-    if (enable && !__atomic_load_n(&g_dmm_ok, __ATOMIC_ACQUIRE)) {
-        u32 sm = read_sysmode();
-        if (sm == 3U) {
-            if (!run_mode_transition(4U)) return 0;
-            bounced = 1;
-            if (g_usleep) g_usleep(80000U);
+    int did_ps = 0;
+    if (orig_sm == 3U || busy57f != 0) {
+        int entered_pb = 0;
+        for (u32 attempt = 0U; attempt < 3U && !entered_pb; attempt++) {
+            if (attempt > 0U && g_usleep) g_usleep(350000U);
+            entered_pb = run_mode_transition(4U);
+        }
+        if (entered_pb) {
+            bounced = (orig_sm != 4U);
+            if (g_usleep) g_usleep(250000U);
+            u32 waited = 250U;
+            busy57f = cp_is_dmm_key_busy_standalone(0x57FU);
+            while (busy57f != 0 && waited < 1550U && g_usleep) {
+                g_usleep(100000U);
+                waited += 100U;
+                busy57f = cp_is_dmm_key_busy_standalone(0x57FU);
+            }
+            pilot_log_kv("WILDCARD_OG_PB", "en", (u32)enable, "sm", read_sysmode(),
+                         "b57f", (busy57f < 0) ? 9U : (u32)busy57f, "ms", waited);
+            if (enable && !dmm_was_ok && busy57f != 0) {
+                /* Still busy: leave playback cleanly and report failure */
+                if (bounced) {
+                    for (u32 a = 0U; a < 3U; a++) {
+                        if (a > 0U && g_usleep) g_usleep(350000U);
+                        if (run_mode_transition(orig_sm)) break;
+                    }
+                }
+                pilot_log_kv("WILDCARD_OG_ABORT", "en", (u32)enable, "reason", 2U, "sm", read_sysmode(), 0, 0);
+                return 0;
+            }
+        } else {
+            /* If 0x25 was refused while Menu was open and 0x57f is ALREADY expanded, pause LV via PS_START */
+            pilot_log_kv("WILDCARD_OG_PB_FAIL", "en", (u32)enable, "sm", read_sysmode(),
+                         "dmm", (u32)dmm_was_ok, "b57f", (busy57f < 0) ? 9U : (u32)busy57f);
+            if (enable && !dmm_was_ok) return 0;
+            if (orig_sm == 3U) did_ps = run_appfw_seq(APPFW_SEQ_ID_PS_START);
         }
     }
+
     int ok = og_run_toggle_atomic(enable);
     if (ok && enable) __atomic_store_n(&g_dmm_ok, 1, __ATOMIC_RELEASE);
+
+    if (did_ps)
+        (void)run_appfw_seq(APPFW_SEQ_ID_PS_END);
     if (bounced) {
-        (void)run_mode_transition(3U);
-        if (g_usleep) g_usleep(80000U);
+        int left_ok = 0;
+        for (u32 attempt = 0U; attempt < 3U && !left_ok; attempt++) {
+            if (attempt > 0U && g_usleep) g_usleep(350000U);
+            left_ok = run_mode_transition(orig_sm);
+        }
+        if (g_usleep) g_usleep(150000U);
     }
+    pilot_log_kv("WILDCARD_OG_DONE", "en", (u32)enable, "ok", (u32)ok,
+                 "stg", g_og_fail_stage, "dmmyc", g_dmmyc_ok);
     return ok;
 }
 
@@ -2210,7 +2445,7 @@ static const char *row_label_str(u32 i) {
 static const char *row_help_str(u32 i) {
     switch (i) {
         case 0U: return "3840x2560 (3:2) 4K 24p/25p/50p Open Gate + 3:2 playback fix (hides 30/60/100/120p).";
-        case 1U: return "Enables in-camera 3:2 playback (8K decode pool). Turn OFF if Album feels slow.";
+        case 1U: return "Enables 24p/25p/50p/60p in-camera 3:2 playback (21-buffer 4K YC pool).";
         case 2U: return "Hardware 1.3x anamorphic de-squeeze (2.31:1) on LCD, EVF & HDMI + AF boxes.";
         case 3U: return "Unlocks Shooting > Image Quality/Rec > Log Shooting Setting (Cine EI / Quick + Base ISO).";
         case 4U: return "Bypasses SD card speed-class lock for 120p and All-Intra on V60/V30 cards.";
@@ -2297,6 +2532,8 @@ static void menuui_apply_rids(void);
 static void *og_toggle_worker(void *arg) {
     const struct toggle_req *r = (const struct toggle_req *)arg;
     if (r->kind == 0U) {
+        /* Let native 0x2A7 picker close and 0x260 / MenuUI busy dialog settle before seq 0x25 */
+        if (g_usleep) g_usleep(120000U);
         int ok = og_toggle_smooth(r->value);
         if (ok) {
             if (r->value) __atomic_store_n(&g_dmm_ok, 1, __ATOMIC_RELEASE);
@@ -2305,7 +2542,7 @@ static void *og_toggle_worker(void *arg) {
             __atomic_store_n(&g_og_fps_warn, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&g_og_sq_warn, 0, __ATOMIC_RELEASE);
             cfg_save_og(r->value);
-            reload_movie_pipeline();
+            if (read_sysmode() == 3U) reload_movie_pipeline();
         }
         g_row_val_str[0] = ok ? (r->value ? "ON" : "OFF")
                               : ((!__atomic_load_n(&g_dmm_ok, __ATOMIC_ACQUIRE) && r->value) ? "Boot Stills" : "ERR");

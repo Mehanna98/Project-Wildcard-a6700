@@ -513,6 +513,7 @@ static fn_get_look_str_t    g_get_look_str;
 static fn_get_look_pack_t   g_get_desq_on;
 static fn_apply_look_pack_t g_apply_desq;
 static fn_apply_look_pack_t g_apply_og_ddx;
+static fn_apply_look_pack_t g_apply_dmmyc;
 static volatile int         g_og_sq_warn;
 
 static u64 g_appfw_base;
@@ -1500,10 +1501,12 @@ static int pb_run_toggle_atomic(int enable) {
     u64 mva = find_mapped_slice("/libmpr.so", ms->file_off, ms->len, 1u, 0, 0, 0);
     if (!mva || (!mem_eq((const u8 *)mva, ms->stock, ms->len) && !mem_eq((const u8 *)mva, ms->target, ms->len))) goto out_pb;
 
-    /* Safe hardware order: enable = libmpr -> PB(code->data); disable = PB(data->code) -> libmpr */
+    /* Safe hardware order: enable = libmpr -> PB(code->data) -> dmmyc; disable = dmmyc -> PB(data->code) -> libmpr */
     if (enable && !mem_eq((const u8 *)mva, ms->target, ms->len) && !cow_write_libmpr(ms->file_off, ms->target, ms->len))
         goto out_pb;
+    if (!enable && g_apply_dmmyc) (void)g_apply_dmmyc(0);
     pb_write_sites(enable);
+    if (enable && g_apply_dmmyc) (void)g_apply_dmmyc(1);
     if (!enable && !mem_eq((const u8 *)mva, ms->stock, ms->len) && !cow_write_libmpr(ms->file_off, ms->stock, ms->len))
         goto out_pb;
 
@@ -1785,7 +1788,7 @@ static const char *row_label_str(u32 i) {
 static const char *row_help_str(u32 i) {
     switch (i) {
         case 0U: return "3840x2560 (3:2) 4K 24p/25p/50p Open Gate + 3:2 playback fix (hides 30/60/100/120p).";
-        case 1U: return "Enables in-camera 3:2 playback (8K decode pool). Turn OFF if Album feels slow.";
+        case 1U: return "Enables 24p/25p/50p/60p in-camera 3:2 playback (21-buffer 4K YC pool).";
         case 2U: return "Hardware 1.3x anamorphic de-squeeze (2.31:1) on LCD, EVF & HDMI + AF boxes.";
         case 3U: return "Unlocks Shooting > Image Quality/Rec > Log Shooting Setting (Cine EI / Quick + Base ISO).";
         case 4U: return "Bypasses SD card speed-class lock for 120p and All-Intra on V60/V30 cards.";
@@ -1864,9 +1867,16 @@ static void *og_toggle_worker(void *arg) {
     const struct toggle_req *r = (const struct toggle_req *)arg;
     if (r->kind == 0U) {
         if (r->value && g_apply_og_ddx) (void)g_apply_og_ddx(1);
+        if (r->value && g_apply_dmmyc)  (void)g_apply_dmmyc(1);
         int ok = og_run_toggle_atomic(r->value);
-        if (!ok && r->value && g_apply_og_ddx) (void)g_apply_og_ddx(0);
-        if (ok && !r->value && g_apply_og_ddx) (void)g_apply_og_ddx(0);
+        if (!ok && r->value) {
+            if (g_apply_dmmyc)  (void)g_apply_dmmyc(0);
+            if (g_apply_og_ddx) (void)g_apply_og_ddx(0);
+        }
+        if (ok && !r->value) {
+            if (g_apply_dmmyc)  (void)g_apply_dmmyc(0);
+            if (g_apply_og_ddx) (void)g_apply_og_ddx(0);
+        }
         if (ok) {
             __atomic_store_n(&g_og_on, r->value, __ATOMIC_RELEASE);
             __atomic_store_n(&g_pb_on, r->value, __ATOMIC_RELEASE);
@@ -1927,6 +1937,7 @@ static void *og_sq_watcher(void *arg) {
             if (__atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQ_REL) == 0) {
                 if (__atomic_load_n(&g_og_on, __ATOMIC_ACQUIRE) && og_is_sq_or_tl()) {
                     if (og_run_toggle_atomic(0)) {
+                        if (g_apply_dmmyc)  (void)g_apply_dmmyc(0);
                         if (g_apply_og_ddx) (void)g_apply_og_ddx(0);
                         __atomic_store_n(&g_og_on, 0, __ATOMIC_RELEASE);
                         __atomic_store_n(&g_pb_on, 0, __ATOMIC_RELEASE);
@@ -2205,6 +2216,7 @@ static void *og_ctrl_293_hook(void *buf, void *a1, void *a2, void *a3, u32 a4) {
                 g_get_desq_on     = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_desq_on");
                 g_apply_desq      = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_desq");
     g_apply_og_ddx    = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_og_ddx");
+    g_apply_dmmyc     = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_dmmyc");
             }
             if (grp == 2 && g_get_look_pack) {
                 int lp = g_get_look_pack();
@@ -2495,6 +2507,7 @@ static int install_og_menu_ui(void) {
     g_get_desq_on     = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_desq_on");
     g_apply_desq      = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_desq");
     g_apply_og_ddx    = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_og_ddx");
+    g_apply_dmmyc     = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_dmmyc");
     if (!g_orig_set_rid || !g_orig_set_cstr) { out_s("RESULT=ABORT_TEXTSPRITE_SYM\n"); return 0; }
     g_look_pack = g_get_look_pack ? g_get_look_pack() : -1;
     g_desq_on   = g_get_desq_on   ? g_get_desq_on()   : -1;

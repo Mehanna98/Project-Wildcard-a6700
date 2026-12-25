@@ -28,6 +28,7 @@
 #include "a6700_fl23_spec.h"
 #include "a6700_looks_compact_spec.h"
 #include "a6700_desq_spec.h"
+#include "a6700_dmmyc_spec.h"
 
 /* ---- Exact 7-syscall surface (ZERO mprotect, ZERO pwrite64, ZERO flash) -- */
 #define NR_unlinkat 35
@@ -1369,6 +1370,78 @@ out:
     return ok;
 }
 
+/* ---- CP DMM div#67 (mem_id 0x369, key 0x04AB) 21x14.50MB 50p/60p Playback Fix ---- */
+static int apply_dmmyc_impl(int enable) {
+    if (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE)) return 0;
+    cp_lock();
+    struct cp_session s;
+    int ok = 0;
+    if (!cp_session_open(&s)) { cp_unlock(); return 0; }
+    if (!verify_cp_code_guards()) goto out;
+
+    const u8 *term_to = enable ? DMMYC_TERM_TARGET : DMMYC_REC_STOCK;
+    const u8 *sz_from = enable ? DMMYC_SZ_STOCK    : DMMYC_SZ_TARGET;
+    const u8 *sz_to   = enable ? DMMYC_SZ_TARGET   : DMMYC_SZ_STOCK;
+
+    u8 *pt = cp_dma_read_span(DMMYC_TERM_ADDR, 20U, 0, 0);
+    if (!pt) goto out;
+    int already = mem_eq(pt, term_to, 20U);
+    for (u32 i = 0; i < DMMYC_UNIT_COUNT && already; i++) {
+        u8 *ps = cp_dma_read_span(DMMYC_SZ_ADDRS[i], 4U, 0, 0);
+        if (!ps || !mem_eq(ps, sz_to, 4U)) already = 0;
+    }
+    if (already) { ok = 1; goto out; }
+
+    /* Refuse while key 0x04AB is active in movie playback */
+    u8 *p_eh = cp_dma_read_span(0x019D7BCCU, 4U, 0, 0);
+    if (!p_eh) goto out;
+    u32 ext_hash = ddx_rd32(p_eh);
+    if (ext_hash < OG_CP_LO || (ext_hash + DMMYC_BUSY_KEY * 8U + 8U) > OG_CP_HI) goto out;
+    u8 *p_hk = cp_dma_read_span(ext_hash + DMMYC_BUSY_KEY * 8U, 4U, 0, 0);
+    if (!p_hk || ddx_rd32(p_hk) != 0U) goto out;
+
+    for (u32 k = 0; k < DMMYC_REC_COUNT; k++) {
+        u8 *pr = cp_dma_read_span(DMMYC_REC_BASE + k * DMMYC_REC_STRIDE, 20U, 0, 0);
+        if (!pr) goto out;
+        if (k < DMMYC_UNIT_COUNT) {
+            for (u32 j = 0; j < 20U; j++) {
+                if (j >= 12U && j < 16U) continue;
+                if (pr[j] != DMMYC_REC_STOCK[j]) goto out;
+            }
+            if (!mem_eq(pr + 12U, sz_from, 4U) && !mem_eq(pr + 12U, sz_to, 4U)) goto out;
+        } else if (k == DMMYC_UNIT_COUNT) {
+            if (!mem_eq(pr, DMMYC_REC_STOCK, 20U) && !mem_eq(pr, DMMYC_TERM_TARGET, 20U)) goto out;
+        } else if (!mem_eq(pr, DMMYC_TERM_TARGET, 20U)) {
+            goto out;
+        }
+    }
+    for (u32 k = 0; k < 3U; k++) {
+        u8 *pp = cp_dma_read_span(DMMYC_PARENT_ADDRS[k], 20U, 0, 0);
+        if (!pp || !mem_eq(pp, DMMYC_PARENT_STOCK, 20U)) goto out;
+    }
+
+    if (enable) {
+        if (!cp_dma_write_contig(DMMYC_TERM_ADDR, DMMYC_TERM_TARGET, 20U)) goto out;
+        for (u32 i = 0; i < DMMYC_UNIT_COUNT; i++) {
+            if (!cp_dma_write_contig(DMMYC_SZ_ADDRS[i], DMMYC_SZ_TARGET, 4U)) {
+                for (u32 r = 0; r < i; r++) (void)cp_dma_write_contig(DMMYC_SZ_ADDRS[r], DMMYC_SZ_STOCK, 4U);
+                (void)cp_dma_write_contig(DMMYC_TERM_ADDR, DMMYC_REC_STOCK, 20U);
+                goto out;
+            }
+        }
+    } else {
+        for (u32 i = 0; i < DMMYC_UNIT_COUNT; i++) {
+            if (!cp_dma_write_contig(DMMYC_SZ_ADDRS[i], DMMYC_SZ_STOCK, 4U)) goto out;
+        }
+        if (!cp_dma_write_contig(DMMYC_TERM_ADDR, DMMYC_REC_STOCK, 20U)) goto out;
+    }
+    ok = 1;
+out:
+    cp_session_close(&s);
+    cp_unlock();
+    return ok;
+}
+
 /* Exported symbols (NEVER referenced internally -> 0 R_AARCH64_GLOB_DAT!) */
 __attribute__((visibility("default"))) int a6700_get_look_pack(void) {
     return get_look_pack_impl();
@@ -1387,6 +1460,9 @@ __attribute__((visibility("default"))) int a6700_apply_desq(int enable) {
 }
 __attribute__((visibility("default"))) int a6700_apply_og_ddx(int enable) {
     return apply_og_ddx_impl(enable);
+}
+__attribute__((visibility("default"))) int a6700_apply_dmmyc(int enable) {
+    return apply_dmmyc_impl(enable);
 }
 
 /* ---- Stage 1: Relocate self to volatile RAM /tmp_wbshd & pin globally ---- */
