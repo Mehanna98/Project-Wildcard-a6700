@@ -3,9 +3,16 @@
     <string name="app_name">Wildcard a6700</string>
     <string name="subtitle">100% Zero-Flash RAM Loader · Sony ILCE-6700 FW v2.00</string>
     <string name="btn_load">Load Project Wildcard a6700</string>
-    <string name="btn_clean">Clean /tmp/jiritsu</string>
-    <string name="btn_restore">Restore Stock Looks</string>
-    <string name="btn_selftest">Offline Self-Test</string>
+    <string name="btn_clean">Clean Scratch</string>
+    <string name="btn_restore">Remove / Stock</string>
+    <string name="btn_selftest">Self-Test</string>
+    <string name="btn_guide">Menu Guide</string>
+    <string name="preset_title">Startup Preset (auto-applied on Load)</string>
+    <string name="preset_shutter">Power-Off Shutter</string>
+    <string name="preset_sd">SD Speed Bypass</string>
+    <string name="preset_cine">Cine EI / Quick</string>
+    <string name="preset_desq">De-Squeeze 1.3x</string>
+    <string name="preset_look_label">Default Look:</string>
     <string name="checklist_title">Before Plugging USB-C OTG</string>
-    <string name="checklist_body">1. Camera Menu → Setup → USB → USB Power Supply: OFF (prevents phone OTG brownout)\n2. USB Connection Mode → Mass Storage (MSC)\n3. Cold-boot camera with Mode Dial on Photo / Stills (not Movie)\n4. On first run, tap Allow twice (MSC 0E76 &amp; Service 0336) and check Always.</string>
+    <string name="checklist_body">1. Setup → USB → USB Power Supply: OFF (prevents OTG brownout)\n2. USB Connection Mode → Mass Storage (MSC)\n3. Cold-boot camera with Mode Dial on Photo / Stills (not Movie)\n4. First run: tap Allow twice (MSC 0E76 &amp; Service 0336) and check Always.</string>
 </resources>

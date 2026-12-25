@@ -153,6 +153,8 @@
 #define APPFW_GET_FPS_HS4K_OFF      0x22F9514ULL
 #define APPFW_GET_FPS_S4K_OFF       0x22F958CULL
 #define APPFW_GET_FPS_SI4K_OFF      0x22F967CULL
+#define APPFW_EXPMODE_OFF           0x8D3DE48ULL
+#define APPFW_EXPMODE_REQ_OFF       0x8D3DE4CULL
 
 /* Sony native Movie File Format RIDs */
 #define RID_XAVC_HS_4K 0x0200856FU
@@ -510,6 +512,8 @@ static fn_apply_look_pack_t g_apply_look_pack;
 static fn_get_look_str_t    g_get_look_str;
 static fn_get_look_pack_t   g_get_desq_on;
 static fn_apply_look_pack_t g_apply_desq;
+static fn_apply_look_pack_t g_apply_og_ddx;
+static volatile int         g_og_sq_warn;
 
 static u64 g_appfw_base;
 static u64 g_libmpr_base;
@@ -1546,6 +1550,17 @@ static void reload_movie_pipeline(void) {
     reload_display_only();
 }
 
+/* ---- S&Q / Time-Lapse Guard (Issue #8) ---------------------------------- */
+static int is_sq_or_tl_em(u32 em) {
+    return ((em >= 17U && em <= 26U) || em == 28U || em == 29U) ? 1 : 0;
+}
+static int og_is_sq_or_tl(void) {
+    if (!g_appfw_base) return 0;
+    u32 em  = *(const volatile u32 *)(g_appfw_base + APPFW_EXPMODE_OFF);
+    u32 emr = *(const volatile u32 *)(g_appfw_base + APPFW_EXPMODE_REQ_OFF);
+    return (is_sq_or_tl_em(em) || is_sq_or_tl_em(emr)) ? 1 : 0;
+}
+
 /* ---- 4K Rec Frame Rate Guard (protects Open Gate from 30p/60p/100p/120p) - */
 static int og_fps_is_supported(void) {
     if (!g_appfw_base) return 1;
@@ -1818,6 +1833,8 @@ static void update_row_val_strings(void) {
         g_row_val_str[0] = "Busy...";
     } else if (g_og_on) {
         g_row_val_str[0] = "ON";
+    } else if (__atomic_load_n(&g_og_sq_warn, __ATOMIC_ACQUIRE) || og_is_sq_or_tl()) {
+        g_row_val_str[0] = "Exit S&Q";
     } else if (__atomic_load_n(&g_og_fps_warn, __ATOMIC_ACQUIRE)) {
         g_row_val_str[0] = (g_is_pal == 1) ? "Use 25/50p" : "Use 24p";
     } else {
@@ -1846,11 +1863,15 @@ static struct toggle_req g_req;
 static void *og_toggle_worker(void *arg) {
     const struct toggle_req *r = (const struct toggle_req *)arg;
     if (r->kind == 0U) {
+        if (r->value && g_apply_og_ddx) (void)g_apply_og_ddx(1);
         int ok = og_run_toggle_atomic(r->value);
+        if (!ok && r->value && g_apply_og_ddx) (void)g_apply_og_ddx(0);
+        if (ok && !r->value && g_apply_og_ddx) (void)g_apply_og_ddx(0);
         if (ok) {
             __atomic_store_n(&g_og_on, r->value, __ATOMIC_RELEASE);
             __atomic_store_n(&g_pb_on, r->value, __ATOMIC_RELEASE);
             __atomic_store_n(&g_og_fps_warn, 0, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_og_sq_warn, 0, __ATOMIC_RELEASE);
             reload_movie_pipeline();
         }
         g_row_val_str[0] = ok ? (r->value ? "ON" : "OFF") : "ERR";
@@ -1898,6 +1919,29 @@ static void launch_bg_worker(u32 kind, int val, const char *btxt, u32 ret_item) 
     (void)og_toggle_worker(&g_req);
 }
 
+static void *og_sq_watcher(void *arg) {
+    (void)arg;
+    while (g_usleep) {
+        int og = __atomic_load_n(&g_og_on, __ATOMIC_ACQUIRE);
+        if (og && og_is_sq_or_tl()) {
+            if (__atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQ_REL) == 0) {
+                if (__atomic_load_n(&g_og_on, __ATOMIC_ACQUIRE) && og_is_sq_or_tl()) {
+                    if (og_run_toggle_atomic(0)) {
+                        if (g_apply_og_ddx) (void)g_apply_og_ddx(0);
+                        __atomic_store_n(&g_og_on, 0, __ATOMIC_RELEASE);
+                        __atomic_store_n(&g_pb_on, 0, __ATOMIC_RELEASE);
+                        __atomic_store_n(&g_og_sq_warn, 1, __ATOMIC_RELEASE);
+                        update_row_val_strings();
+                    }
+                }
+                __atomic_store_n(&g_busy, 0, __ATOMIC_RELEASE);
+            }
+        }
+        g_usleep(og ? 80000U : 300000U);
+    }
+    return 0;
+}
+
 static void dispatch_og_toggle(u32 row, int enable) {
     if (row == 1U) {
         int ok = pb_run_toggle_atomic(enable);
@@ -1937,6 +1981,12 @@ static void dispatch_og_toggle(u32 row, int enable) {
         g_row_val_str[6] = ok ? (enable ? "ON" : "OFF") : "ERR";
         return;
     }
+    if (enable && og_is_sq_or_tl()) {
+        __atomic_store_n(&g_og_sq_warn, 1, __ATOMIC_RELEASE);
+        g_row_val_str[0] = "Exit S&Q";
+        return;
+    }
+    __atomic_store_n(&g_og_sq_warn, 0, __ATOMIC_RELEASE);
     if (enable && !og_fps_is_supported()) {
         __atomic_store_n(&g_og_fps_warn, 1, __ATOMIC_RELEASE);
         g_row_val_str[0] = (g_is_pal == 1) ? "Use 25/50p" : "Use 24p";
@@ -2154,6 +2204,7 @@ static void *og_ctrl_293_hook(void *buf, void *a1, void *a2, void *a3, u32 a4) {
                 g_get_look_str    = (fn_get_look_str_t)fn_dlsym((void *)0, "a6700_get_look_str");
                 g_get_desq_on     = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_desq_on");
                 g_apply_desq      = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_desq");
+    g_apply_og_ddx    = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_og_ddx");
             }
             if (grp == 2 && g_get_look_pack) {
                 int lp = g_get_look_pack();
@@ -2443,6 +2494,7 @@ static int install_og_menu_ui(void) {
     g_get_look_str    = (fn_get_look_str_t)fn_dlsym((void *)0, "a6700_get_look_str");
     g_get_desq_on     = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_desq_on");
     g_apply_desq      = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_desq");
+    g_apply_og_ddx    = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_og_ddx");
     if (!g_orig_set_rid || !g_orig_set_cstr) { out_s("RESULT=ABORT_TEXTSPRITE_SYM\n"); return 0; }
     g_look_pack = g_get_look_pack ? g_get_look_pack() : -1;
     g_desq_on   = g_get_desq_on   ? g_get_desq_on()   : -1;
@@ -2800,6 +2852,11 @@ __attribute__((visibility("default"))) void _init(void) {
     if (!install_og_menu_ui()) {
         flush_result();
         return;
+    }
+    if (g_pthread_create) {
+        u64 tid = 0;
+        if (g_pthread_create(&tid, 0, og_sq_watcher, 0) == 0 && g_pthread_detach)
+            g_pthread_detach(tid);
     }
     out_s("MENU_INSTALLED=1 path1=Shooting/ShootingMode/WildShooting path2=ExposureColor/ColorTone/WildLooks path3=Setup/OperationCustomize/WildSetup og=");
     out_s(g_og_on ? "ON" : "OFF");

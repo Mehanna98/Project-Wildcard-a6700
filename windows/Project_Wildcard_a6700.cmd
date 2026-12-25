@@ -37,6 +37,9 @@ echo   2. Leave the mode dial on PHOTO / STILLS (not Movie).
 echo   3. Connect USB cable in Mass Storage (MSC) mode.
 echo.
 echo   [Enter]  Load Project Wildcard a6700 (Wild Shooting / Looks / Setup)
+echo   [L]      Load Wildcard + your Saved Startup Preset (1-tap)
+echo   [P]      Configure Saved Startup Preset (Power-Off Shutter, Looks, etc.)
+echo   [H]      Camera Menu Guide ^& Safe Removal Help
 echo   [S]      System ^& USB status check (Doctor -- zero USB writes)
 echo   [C]      Clean leftover camera temp files (/tmp/jiritsu)
 echo   [R]      Restore Creative Looks to 100%% factory stock
@@ -44,9 +47,12 @@ echo   [D]      Offline safety ^& SHA-256 payload check (zero USB)
 echo   [Q]      Quit
 echo.
 set "CHOICE="
-set /p "CHOICE=Press Enter to load Project Wildcard (or type S / C / R / D / Q): "
+set /p "CHOICE=Press Enter to load Project Wildcard (or type L / P / H / S / C / R / D / Q): "
 
 if /i "%CHOICE%"=="Q" exit /b 0
+if /i "%CHOICE%"=="L" goto DO_LOAD_PRESET
+if /i "%CHOICE%"=="P" goto DO_PRESET
+if /i "%CHOICE%"=="H" goto DO_GUIDE
 if /i "%CHOICE%"=="S" goto DO_DOCTOR
 if /i "%CHOICE%"=="C" goto DO_CLEAN
 if /i "%CHOICE%"=="R" goto DO_RESTORE
@@ -118,6 +124,27 @@ exit /b %ERRORLEVEL%
 :DO_DRY
 echo.
 "%PY%" -I -B "%RUNNER%" --dry-run
+echo.
+pause
+exit /b %ERRORLEVEL%
+
+:DO_LOAD_PRESET
+echo.
+"%PY%" -I -B "%RUNNER%" --load-preset
+echo.
+pause
+exit /b %ERRORLEVEL%
+
+:DO_PRESET
+echo.
+"%PY%" -I -B "%RUNNER%" --preset
+echo.
+pause
+exit /b %ERRORLEVEL%
+
+:DO_GUIDE
+echo.
+"%PY%" -I -B "%RUNNER%" --guide
 echo.
 pause
 exit /b %ERRORLEVEL%

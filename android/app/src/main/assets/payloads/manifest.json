@@ -47,14 +47,14 @@
     {
       "name": "a6700_fuji_ram",
       "file": "a6700_fuji_ram.so",
-      "size": 44216,
-      "sha256": "e70f47778a1df0bc371270c3a2e172c6c97ae971109b69831cd21e1f6b8ae12b"
+      "size": 44664,
+      "sha256": "73fccf522e2834a43cb1a931b32ba707ccb8813902dec987331a943e08b36078"
     },
     {
       "name": "a6700_cc_restore_stock",
       "file": "a6700_cc_restore_stock.so",
-      "size": 15864,
-      "sha256": "f963f32b2d23d71888df541b5f298bb727f864703362b1c04cd8ec258dd7a2d1"
+      "size": 16104,
+      "sha256": "8c14a8765826d660c834baacac868eefe136020867794e1781d7fe7b3571541a"
     },
     {
       "name": "a6700_og_probe_ro",
@@ -83,14 +83,14 @@
     {
       "name": "a6700_looks_pack_ram",
       "file": "a6700_looks_pack_ram.so",
-      "size": 46856,
-      "sha256": "64d2969d641bafc75b03d534e4118f2e7afc377f66308daa25c0aa5982b87596"
+      "size": 50776,
+      "sha256": "011a6a1e45c33b21c9057f3949f65bf699b86192aa95b679e5c57b0fa56f833a"
     },
     {
       "name": "a6700_og_menu_ram",
       "file": "a6700_og_menu_ram.so",
-      "size": 62808,
-      "sha256": "dbeefaab04acf8837084c03ad9e76ed41f65eeeb87d6e8146c27b94af0bdaa98"
+      "size": 63576,
+      "sha256": "541747a9cf649557eb5224acf24c07d0be681f2f4460767b444e302c76ef1369"
     },
     {
       "name": "a6700_sd_bypass_ram",

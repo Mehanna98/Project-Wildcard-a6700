@@ -1,0 +1,6 @@
+{
+  "modules": [
+    "pilot_wildcard_looks.so",
+    "pilot_wildcard_menu.so"
+  ]
+}

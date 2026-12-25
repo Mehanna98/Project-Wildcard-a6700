@@ -11,8 +11,11 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
+import android.widget.CheckBox
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
@@ -27,9 +30,16 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val ACTION_USB_PERMISSION = "com.wildcard.a6700.USB_PERMISSION"
+        private const val PREFS_NAME = "wildcard_presets"
         private const val PAYLOAD_LOOKS = "a6700_looks_pack_ram.so"
         private const val PAYLOAD_MENUS = "a6700_og_menu_ram.so"
         private const val PAYLOAD_RESTORE = "a6700_cc_restore_stock.so"
+        private const val PAYLOAD_SHUTTER = "a6700_shutter_ram.so"
+        private const val PAYLOAD_SD = "a6700_sd_bypass_ram.so"
+        private const val PAYLOAD_CINE = "a6700_cine_ei_ram.so"
+        private const val PAYLOAD_DESQ = "a6700_desq_ram.so"
+        private const val PAYLOAD_FL23 = "a6700_fl23_ram.so"
+        private const val PAYLOAD_FUJI = "a6700_fuji_ram.so"
     }
 
     private lateinit var usbManager: UsbManager
@@ -37,9 +47,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLog: TextView
     private lateinit var scrollLog: ScrollView
     private lateinit var btnLoad: MaterialButton
+    private lateinit var btnGuide: MaterialButton
     private lateinit var btnClean: MaterialButton
     private lateinit var btnRestore: MaterialButton
     private lateinit var btnSelfTest: MaterialButton
+    private lateinit var cbPresetShutter: CheckBox
+    private lateinit var cbPresetSd: CheckBox
+    private lateinit var cbPresetCine: CheckBox
+    private lateinit var cbPresetDesq: CheckBox
+    private lateinit var rgPresetLook: RadioGroup
 
     private var busy = false
     private var pendingPermDeviceId: Int? = null
@@ -85,9 +101,23 @@ class MainActivity : AppCompatActivity() {
         tvLog = findViewById(R.id.tvLog)
         scrollLog = findViewById(R.id.scrollLog)
         btnLoad = findViewById(R.id.btnLoadWildcard)
+        btnGuide = findViewById(R.id.btnGuide)
         btnClean = findViewById(R.id.btnClean)
         btnRestore = findViewById(R.id.btnRestoreLooks)
         btnSelfTest = findViewById(R.id.btnSelfTest)
+        cbPresetShutter = findViewById(R.id.cbPresetShutter)
+        cbPresetSd = findViewById(R.id.cbPresetSd)
+        cbPresetCine = findViewById(R.id.cbPresetCine)
+        cbPresetDesq = findViewById(R.id.cbPresetDesq)
+        rgPresetLook = findViewById(R.id.rgPresetLook)
+
+        loadPresetPrefs()
+        val saveListener = { savePresetPrefs() }
+        cbPresetShutter.setOnCheckedChangeListener { _, _ -> saveListener() }
+        cbPresetSd.setOnCheckedChangeListener { _, _ -> saveListener() }
+        cbPresetCine.setOnCheckedChangeListener { _, _ -> saveListener() }
+        cbPresetDesq.setOnCheckedChangeListener { _, _ -> saveListener() }
+        rgPresetLook.setOnCheckedChangeListener { _, _ -> saveListener() }
 
         val filter = IntentFilter().apply {
             addAction(ACTION_USB_PERMISSION)
@@ -97,12 +127,14 @@ class MainActivity : AppCompatActivity() {
         ContextCompat.registerReceiver(this, usbReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
 
         btnLoad.setOnClickListener { runLoadWildcard() }
+        btnGuide.setOnClickListener { showMenuGuideDialog() }
         btnClean.setOnClickListener { runCleanScratch() }
-        btnRestore.setOnClickListener { runRestoreLooks() }
+        btnRestore.setOnClickListener { confirmRestoreStock() }
         btnSelfTest.setOnClickListener { runOfflineSelfTest() }
 
-        appendLog("Project Wildcard a6700 (Android USB-OTG v2.2.2)")
+        appendLog("Project Wildcard a6700 (Android USB-OTG v2.4.0)")
         appendLog("100% Zero-Flash RAM-Only · Sony ILCE-6700 FW v2.00")
+        appendLog("Hot-Pixel Fix + S&Q Auto-Guard + Saved Startup Presets")
         appendLog("--------------------------------------------------")
         refreshUsbStatus()
     }
@@ -157,15 +189,100 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread {
             busy = active
             btnLoad.isEnabled = !active
+            btnGuide.isEnabled = !active
             btnClean.isEnabled = !active
             btnRestore.isEnabled = !active
             btnSelfTest.isEnabled = !active
+            cbPresetShutter.isEnabled = !active
+            cbPresetSd.isEnabled = !active
+            cbPresetCine.isEnabled = !active
+            cbPresetDesq.isEnabled = !active
+            for (i in 0 until rgPresetLook.childCount) {
+                rgPresetLook.getChildAt(i).isEnabled = !active
+            }
             if (active) {
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
+    }
+
+    private fun selectedLookPreset(): String = when (rgPresetLook.checkedRadioButtonId) {
+        R.id.rbLookFl23 -> "fl23"
+        R.id.rbLookFuji -> "fuji"
+        else -> "stock"
+    }
+
+    private fun loadPresetPrefs() {
+        val sp = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        cbPresetShutter.isChecked = sp.getBoolean("shutter", false)
+        cbPresetSd.isChecked = sp.getBoolean("sd", false)
+        cbPresetCine.isChecked = sp.getBoolean("cine", false)
+        cbPresetDesq.isChecked = sp.getBoolean("desq", false)
+        when (sp.getString("look", "stock")) {
+            "fl23" -> rgPresetLook.check(R.id.rbLookFl23)
+            "fuji" -> rgPresetLook.check(R.id.rbLookFuji)
+            else -> rgPresetLook.check(R.id.rbLookStock)
+        }
+    }
+
+    private fun savePresetPrefs() {
+        getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean("shutter", cbPresetShutter.isChecked)
+            .putBoolean("sd", cbPresetSd.isChecked)
+            .putBoolean("cine", cbPresetCine.isChecked)
+            .putBoolean("desq", cbPresetDesq.isChecked)
+            .putString("look", selectedLookPreset())
+            .apply()
+    }
+
+    private fun showMenuGuideDialog() {
+        val guide = """
+            Where to find every Wildcard feature in your Sony a6700:
+
+            1. Wild Shooting
+               Shooting (Red) → Shooting Mode → Wild Shooting
+               • 4K Open Gate (3:2) — with hot-pixel fix & S&Q auto-guard
+               • 3:2 Playback Fix
+               • De-Squeeze (1.3x)
+               • Cine EI / Quick (then open Shooting → Image Quality/Rec → Log Shooting Setting)
+
+            2. Wild Looks
+               Exposure/Color (Pink) → Color/Tone → Wild Looks
+               • Live switch between Stock, FL2/FL3, Fujifilm, and Leica looks
+               • Tip: Switch back to Stock before powering off if you want factory looks saved
+
+            3. Wild Setup
+               Setup (Yellow) → Operation Customize → Wild Setup
+               • SD Speed Bypass
+               • Power-Off Shutter (then Setup → Setup Option → Anti-dust Function → Shutter When Pwr OFF)
+               • 5GHz Wi-Fi
+
+            How to remove Wildcard cleanly:
+            Tap "Remove / Stock" to restore 100% factory Creative Look tables, power the camera OFF normally once, then pull the battery for 10 seconds. All your custom settings stay untouched!
+        """.trimIndent()
+        AlertDialog.Builder(this)
+            .setTitle("Wildcard a6700 Menu Guide")
+            .setMessage(guide)
+            .setPositiveButton("Got it", null)
+            .show()
+    }
+
+    private fun confirmRestoreStock() {
+        if (busy) return
+        AlertDialog.Builder(this)
+            .setTitle("Remove Wildcard / Restore Stock")
+            .setMessage(
+                "This restores your camera's Creative Look tables to 100% exact Sony factory stock.\n\n" +
+                    "After it finishes:\n" +
+                    "1. Unplug USB and turn camera OFF normally once (saves clean stock looks).\n" +
+                    "2. Pull the battery for 10 seconds to clear all RAM modules.\n\n" +
+                    "Your personal camera settings and custom buttons stay untouched."
+            )
+            .setPositiveButton("Restore Now") { _, _ -> runRestoreLooks() }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private suspend fun requestUsbPermissionAwait(device: UsbDevice): Boolean {
@@ -205,7 +322,12 @@ class MainActivity : AppCompatActivity() {
             try {
                 appendLog("\n=== OFFLINE SELF-TEST (0 USB CALLS) ===")
                 val manifest = loadManifestMap()
-                for (fn in listOf(PAYLOAD_LOOKS, PAYLOAD_MENUS, PAYLOAD_RESTORE)) {
+                val allBundled = listOf(
+                    PAYLOAD_LOOKS, PAYLOAD_MENUS, PAYLOAD_RESTORE,
+                    PAYLOAD_SHUTTER, PAYLOAD_SD, PAYLOAD_CINE,
+                    PAYLOAD_DESQ, PAYLOAD_FL23, PAYLOAD_FUJI,
+                )
+                for (fn in allBundled) {
                     val v = loadVerifiedPayload(fn, manifest)
                     appendLog("[OK] ${v.name}: ${v.bytes.size} B, DT_INIT=0x${v.dtInit.toString(16)}, DT_NEEDED=0, sha256=${v.sha256.take(16)}...")
                 }
@@ -222,32 +344,44 @@ class MainActivity : AppCompatActivity() {
 
     private fun runLoadWildcard() {
         if (busy) return
+        val wantShutter = cbPresetShutter.isChecked
+        val wantSd = cbPresetSd.isChecked
+        val wantCine = cbPresetCine.isChecked
+        val wantDesq = cbPresetDesq.isChecked
+        val wantLook = selectedLookPreset()
+
         setBusy(true)
         lifecycleScope.launch(Dispatchers.IO) {
             val session = SonyUsbSession(usbManager, ::requestUsbPermissionAwait, ::appendLog)
             try {
                 appendLog("\n=== LOADING PROJECT WILDCARD a6700 ===")
                 val manifest = loadManifestMap()
-                val looks = loadVerifiedPayload(PAYLOAD_LOOKS, manifest)
-                val menus = loadVerifiedPayload(PAYLOAD_MENUS, manifest)
-                appendLog("[PREFLIGHT] Verified ${looks.name} (${looks.bytes.size} B) & ${menus.name} (${menus.bytes.size} B)")
+                val stepSpecs = mutableListOf<Pair<String, String>>()
+                stepSpecs.add("Wild Looks Pack (Stock / FL2-FL3 / Fujifilm / Leica)" to PAYLOAD_LOOKS)
+                if (wantLook == "fl23") stepSpecs.add("Preset: FL2 / FL3 Creative Looks" to PAYLOAD_FL23)
+                else if (wantLook == "fuji") stepSpecs.add("Preset: Fujifilm 8-Sim Creative Looks" to PAYLOAD_FUJI)
+                if (wantShutter) stepSpecs.add("Preset: Power-Off Shutter Curtain" to PAYLOAD_SHUTTER)
+                if (wantSd) stepSpecs.add("Preset: SD Card Speed Bypass" to PAYLOAD_SD)
+                if (wantCine) stepSpecs.add("Preset: Cine EI / Quick" to PAYLOAD_CINE)
+                if (wantDesq) stepSpecs.add("Preset: 1.3x Anamorphic De-Squeeze" to PAYLOAD_DESQ)
+                stepSpecs.add("Native Wild Shooting + Wild Looks + Wild Setup Menus" to PAYLOAD_MENUS)
+
+                val steps = stepSpecs.map { (title, fn) -> title to loadVerifiedPayload(fn, manifest) }
+                appendLog("[PREFLIGHT] Verified ${steps.size} payload(s) offline via SHA-256 + ELF checks")
 
                 session.connect()
                 session.checkEmptyPreflight()
 
-                val steps = listOf(
-                    "Wild Looks Pack (Stock / FL2-FL3 / Fujifilm / Leica)" to looks,
-                    "Native Wild Shooting + Wild Looks + Wild Setup Menus" to menus,
-                )
                 for ((idx, pair) in steps.withIndex()) {
                     val (title, payload) = pair
-                    appendLog("\n--- [STEP ${idx + 1}/2] $title ---")
+                    appendLog("\n--- [STEP ${idx + 1}/${steps.size}] $title ---")
                     val report = session.runModule(payload)
                     appendLog(report.trim())
                     printRecoveryHints(report)
                     val ok = report.contains("RESULT=APPLY_OK") ||
                         report.contains("RESULT=ALREADY_APPLIED") ||
-                        report.contains("RESULT=ALREADY_INSTALLED")
+                        report.contains("RESULT=ALREADY_INSTALLED") ||
+                        report.contains("RESULT=NOTHING_TO_DO")
                     if (!ok) {
                         throw RuntimeException("Step ${idx + 1} did not report APPLY_OK / ALREADY_INSTALLED.")
                     }
@@ -257,7 +391,7 @@ class MainActivity : AppCompatActivity() {
                 appendLog("PROJECT WILDCARD a6700 IS LIVE IN CAMERA RAM!")
                 appendLog("You can unplug USB now. Open camera menus:")
                 appendLog("  1. Shooting -> Shooting Mode -> Wild Shooting")
-                appendLog("     (4K Open Gate 3:2 | 3:2 Playback | De-Squeeze 1.3x | Cine EI)")
+                appendLog("     (4K Open Gate 3:2 w/ Hot-Pixel Fix & S&Q Guard | Playback | De-Squeeze | Cine EI)")
                 appendLog("  2. Exposure/Color -> Color/Tone -> Wild Looks")
                 appendLog("     (Stock | FL2 / FL3 | Fujifilm | Leica + Rec WB notes)")
                 appendLog("  3. Setup -> Operation Customize -> Wild Setup")

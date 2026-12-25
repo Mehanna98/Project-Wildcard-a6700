@@ -1,0 +1,18 @@
+{
+  "name": "WildPilot",
+  "version": "2.0",
+  "target": "Sony ILCE-6700 (a6700) FW v2.00 + Pilot v0.2.2 AP-only",
+  "pilot_abi_version": 2,
+  "modules": [
+    {
+      "file": "pilot/pilot_wildcard_looks.so",
+      "size": 46176,
+      "sha256": "81fd2879842b4a3a658affa908129ce65a235033fa67011f0c7f5db1e1aef879"
+    },
+    {
+      "file": "pilot/pilot_wildcard_menu.so",
+      "size": 71008,
+      "sha256": "f47182d2f43251fd3708f39d2671a7f7472503d04e46c728b58b25b67dc2107a"
+    }
+  ]
+}

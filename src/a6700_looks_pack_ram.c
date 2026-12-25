@@ -638,6 +638,23 @@ static int get_look_pack_impl(void) {
     return res;
 }
 
+/* Sony a6700 FW v2.00 factory-stock Chroma (0x02A40001) constants in slots 28 & 29 (Issue #12) */
+static const u8 U01_SLOT28_STOCK16[16] = {
+    0xe5,0xff,0x09,0x00, 0xe5,0xff,0x09,0x00, 0xc0,0xff,0xc0,0xff, 0xc0,0xff,0xc0,0xff
+};
+static const u8 U01_SLOT29_STOCK16[16] = {
+    0xd9,0xff,0x0b,0x00, 0xd9,0xff,0x0b,0x00, 0xc0,0xff,0xc0,0xff, 0xc0,0xff,0xc0,0xff
+};
+static u8 g_u01_stock_512[FUJI_U01_SCRUB_LEN];
+
+static void build_u01_stock_512(void) {
+    for (u32 i = 0; i < FUJI_U01_SCRUB_LEN; i++) g_u01_stock_512[i] = 0U;
+    for (u32 i = 0; i < 16U; i++) {
+        g_u01_stock_512[0x180U + i] = U01_SLOT28_STOCK16[i];
+        g_u01_stock_512[0x1C0U + i] = U01_SLOT29_STOCK16[i];
+    }
+}
+
 static int apply_look_pack_impl(int mode) {
     if (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE)) return 0;
     if (mode < 0 || mode > 3) return 0;
@@ -662,6 +679,8 @@ static int apply_look_pack_impl(int mode) {
         if (!m2_ok) goto out;
     }
 
+    build_u01_stock_512();
+
     /* For 8-Sim packs (2=Fuji, 3=Leica): pre-read & SHA-256 verify factory-stock U0D BEFORE touching CP! */
     if ((mode == 2 || mode == 3) && !load_stock_u0d_5()) goto out;
 
@@ -669,8 +688,8 @@ static int apply_look_pack_impl(int mode) {
     if (!set_stock_pointers_and_pmaps()) goto out;
 
     if (mode == 0) {
-        /* 0 = 100% Factory Stock: scrub all 8 slots (22..29) & both gamma caves */
-        if (!cp_dma_write_chunked(FUJI_U01_SLOTS_VA, 0, FUJI_U01_SCRUB_LEN)) goto out;
+        /* 0 = 100% Factory Stock: restore exact factory slots 22..29 (incl. 28/29 constants) & scrub U0D/gamma */
+        if (!cp_dma_write_chunked(FUJI_U01_SLOTS_VA, g_u01_stock_512, FUJI_U01_SCRUB_LEN)) goto out;
         for (u32 sl = 0; sl < FUJI_U0D_SCRUB_SLOTS; sl++) {
             if (!cp_dma_write_chunked(FUJI_U0D_SLOTS_VA + sl * FUJI_U0D_SLOT_STRIDE, 0, FUJI_U0D_SLOT_STRIDE)) goto out;
         }
@@ -691,6 +710,7 @@ static int apply_look_pack_impl(int mode) {
         }
         if (!cp_dma_eq_pmap14(FUJI_U01_PMAP_BASE_VA, FUJI_PMAP14_STOCK) ||
             !cp_dma_eq_pmap14(FUJI_U0D_PMAP_BASE_VA, FUJI_PMAP14_STOCK)) goto out;
+        if (!cp_dma_check_chunked(FUJI_U01_SLOTS_VA, g_u01_stock_512, FUJI_U01_SCRUB_LEN)) goto out;
         if (!cp_dma_check_chunked(ALL_LOOKS_GAMMA_VA, 0, ALL_LOOKS_GAMMA_LEN)) goto out;
         ok = 1;
     } else if (mode == 1) {
@@ -698,7 +718,7 @@ static int apply_look_pack_impl(int mode) {
         if (!cp_dma_write_chunked(FL23_GAMMA_CAVE_VA, FL23_GAMMA_CURVES, FL23_GAMMA_CAVE_LEN)) goto out;
         if (!cp_dma_write_chunked(FUJI_GAMMA_CAVE_VA, 0, FUJI_GAMMA_CAVE_LEN)) goto out;
         if (!cp_dma_write_contig(FL23_U01_SLOTS_VA, FL23_U01_SLOTS_NEW, FL23_U01_SLOTS_LEN)) goto out;
-        if (!cp_dma_write_contig(FL23_U01_SLOTS_VA + FL23_U01_SLOTS_LEN, g_zeros, FUJI_U01_SCRUB_LEN - FL23_U01_SLOTS_LEN)) goto out;
+        if (!cp_dma_write_contig(FL23_U01_SLOTS_VA + FL23_U01_SLOTS_LEN, g_u01_stock_512 + FL23_U01_SLOTS_LEN, FUJI_U01_SCRUB_LEN - FL23_U01_SLOTS_LEN)) goto out;
         if (!cp_dma_write_chunked(FL23_U0D_SLOTS_VA, FL23_U0D_SLOTS_NEW, FL23_U0D_SLOTS_LEN)) goto out;
         for (u32 sl = 4U; sl < FUJI_U0D_SCRUB_SLOTS; sl++) {
             if (!cp_dma_write_chunked(FUJI_U0D_SLOTS_VA + sl * FUJI_U0D_SLOT_STRIDE, 0, FUJI_U0D_SLOT_STRIDE)) goto out;
@@ -735,9 +755,9 @@ static int apply_look_pack_impl(int mode) {
         for (u32 i = 0; i < FUJI_AUX_DESC_COUNT; i++) {
             if (!cp_dma_write_contig(FUJI_AUX_DESCS[i].cp_va, FUJI_AUX_DESCS[i].target, 28U)) goto out;
         }
-        /* Write Chroma slots 22..28 + zero scrub slot 29 */
+        /* Write Chroma slots 22..28 + preserve exact factory slot 29 */
         if (!cp_dma_write_contig(FUJI_U01_SLOTS_VA, g_u01_pack_buf, FUJI_U01_SLOTS_LEN)) goto out;
-        if (!cp_dma_write_contig(FUJI_U01_SLOTS_VA + FUJI_U01_SLOTS_LEN, g_zeros, FUJI_U01_SCRUB_LEN - FUJI_U01_SLOTS_LEN)) goto out;
+        if (!cp_dma_write_contig(FUJI_U01_SLOTS_VA + FUJI_U01_SLOTS_LEN, g_u01_stock_512 + FUJI_U01_SLOTS_LEN, FUJI_U01_SCRUB_LEN - FUJI_U01_SLOTS_LEN)) goto out;
         /* Compute Q14 Lmat Matrix slots 22..28 + zero scrub slot 29 */
         for (u32 sl = 0; sl < FUJI_U0D_SLOT_COUNT; sl++) {
             u32 sva = FUJI_U0D_SLOTS_VA + sl * FUJI_U0D_SLOT_STRIDE;
@@ -1108,6 +1128,247 @@ static const char *get_look_str_impl(int lp, u32 rid) {
     }
 }
 
+/* ---- Dynamic Per-Camera Open Gate Hot-Pixel Defect Map Fix (Issue #7) ---- *
+ * Offloaded here so a6700_og_menu_ram.so stays comfortably under 65,536 B.   */
+#define DDX_END_POINT         0x3FFEFFE0U
+#define DDX_MAX_RAW_BYTES     65536U
+#define DDX_MAX_POINTS        65536U
+#define DDX_CAVE_BASE         0x01AC1000U
+#define DDX_CAVE_TOTAL        50944U
+#define DDX_HDR_SIZE          16U
+#define DDX_MAX_PACKED_BYTES  (DDX_CAVE_TOTAL - DDX_HDR_SIZE)
+#define DDX_MAGIC             0x57444458U
+
+struct ddx_geom { u16 flags, x, y, w, h, mode; };
+struct ddx_span { u32 offset, bytes; };
+struct ddx_table { struct ddx_span span; struct ddx_geom geom; };
+struct ddx_change { struct ddx_table stock, og; u32 pack_off; };
+struct ddx_plan {
+    int prepared, active;
+    u32 base[2], total_bytes;
+    struct ddx_change slot[4];
+};
+struct ddx_workspace {
+    u32 raw[DDX_MAX_RAW_BYTES / 4U];
+    u32 points[DDX_MAX_POINTS];
+    u32 count;
+    u32 packed[DDX_MAX_PACKED_BYTES / 4U];
+    u32 pack_used;
+};
+static const u32 DDX_BANKS[2] = { 0x017BDCA4U, 0x017BFD94U };
+static struct ddx_plan g_ddx_plan;
+static struct ddx_workspace g_ddx_ws;
+
+static void ddx_cpy(void *dst, const void *src, u32 n) {
+    u8 *d = (u8 *)dst; const u8 *s = (const u8 *)src;
+    for (u32 i = 0; i < n; i++) d[i] = s[i];
+}
+static u32 ddx_rd32(const u8 *p) {
+    return (u32)p[0] | ((u32)p[1] << 8) | ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+static u32 ddx_span_addr(u32 b, u32 idx) { return DDX_BANKS[b] + 0x978U + 8U * idx; }
+static u32 ddx_geom_addr(u32 b, u32 idx) { return DDX_BANKS[b] + 0x12D8U + 12U * idx; }
+static int ddx_geom_valid(const struct ddx_geom *g) {
+    return g->w > 0U && g->h > 0U &&
+           ((u32)g->x + (u32)g->w) <= 8192U && ((u32)g->y + (u32)g->h) <= 8192U;
+}
+static int ddx_cp_transfer(u32 cp_va, u8 *buf, u32 total_bytes, int write) {
+    if (!total_bytes || cp_va < 0x01000000U || ((u64)cp_va + (u64)total_bytes) > 0x7F000000ULL) return 0;
+    u32 off = 0U;
+    while (off < total_bytes) {
+        u32 chunk = total_bytes - off;
+        if (chunk > 2048U) chunk = 2048U;
+        u32 va = cp_va + off;
+        u32 al_start = va & ~0x3FU;
+        u32 al_end   = (va + chunk + 0x3FU) & ~0x3FU;
+        u32 dma_len  = al_end - al_start;
+        if (dma_len == 0U || dma_len > CP_PAGE) return 0;
+        for (u32 i = 0; i < dma_len; i++) g_cp_buf[i] = 0xEEU;
+        mem_barrier_sy();
+        if (g_sen_dma(0U, (u64)al_start, g_cp_phys, dma_len) != 0U) return 0;
+        mem_barrier_sy();
+        u8 *p = g_cp_buf + (va - al_start);
+        if (write) {
+            for (u32 i = 0; i < chunk; i++) p[i] = buf[off + i];
+            mem_barrier_sy();
+            if (g_sen_dma(1U, g_cp_phys, (u64)al_start, dma_len) != 0U) return 0;
+            mem_barrier_sy();
+        } else {
+            for (u32 i = 0; i < chunk; i++) buf[off + i] = p[i];
+        }
+        off += chunk;
+    }
+    return 1;
+}
+static int ddx_fetch_table(u32 b, u32 idx, struct ddx_table *t) {
+    u8 *ps = cp_dma_read_span(ddx_span_addr(b, idx), 8U, 0, 0);
+    if (!ps) return 0;
+    ddx_cpy(&t->span, ps, 8U);
+    u8 *pg = cp_dma_read_span(ddx_geom_addr(b, idx), 12U, 0, 0);
+    if (!pg) return 0;
+    ddx_cpy(&t->geom, pg, 12U);
+    return 1;
+}
+static void ddx_heapsort_u32(u32 *a, u32 n) {
+    if (n < 2U) return;
+    for (u32 start = n / 2U; start > 0U; ) {
+        start--;
+        u32 root = start;
+        for (;;) {
+            u32 child = root * 2U + 1U;
+            if (child >= n) break;
+            if (child + 1U < n && a[child] < a[child + 1U]) child++;
+            if (a[root] >= a[child]) break;
+            u32 tmp = a[root]; a[root] = a[child]; a[child] = tmp;
+            root = child;
+        }
+    }
+    for (u32 end = n - 1U; end > 0U; end--) {
+        u32 tmp = a[end]; a[end] = a[0]; a[0] = tmp;
+        u32 root = 0U;
+        for (;;) {
+            u32 child = root * 2U + 1U;
+            if (child >= end) break;
+            if (child + 1U < end && a[child] < a[child + 1U]) child++;
+            if (a[root] >= a[child]) break;
+            u32 t2 = a[root]; a[root] = a[child]; a[child] = t2;
+            root = child;
+        }
+    }
+}
+static int ddx_unpack(struct ddx_workspace *ws, const struct ddx_table *t) {
+    u32 words = t->span.bytes / 4U;
+    for (u32 i = 0; i < words; i++) {
+        u32 v = ws->raw[i];
+        if (v == DDX_END_POINT) return (words - i <= 2U && ws->raw[words - 1U] == DDX_END_POINT) ? 1 : 0;
+        u32 y = v >> 16, x = (v >> 2) & 0x3FFCU;
+        if (!(v & 15U) || y >= t->geom.h) return 0;
+        for (u32 j = 0; j < 4U; j++) {
+            if (!(v & (1U << j))) continue;
+            if (x + j >= t->geom.w || ws->count >= DDX_MAX_POINTS) return 0;
+            ws->points[ws->count++] = ((y + (u32)t->geom.y) << 16) | (x + j + (u32)t->geom.x);
+        }
+    }
+    return 0;
+}
+static u32 ddx_pack(const struct ddx_workspace *ws, struct ddx_geom g, u32 *out, u32 cap_words) {
+    u32 n = 0U;
+    if (cap_words < 2U) return 0U;
+    for (u32 i = 0; i < ws->count; i++) {
+        u32 x = (ws->points[i] & 0xFFFFU) - (u32)g.x;
+        u32 y = (ws->points[i] >> 16) - (u32)g.y;
+        if (x >= (u32)g.w || y >= (u32)g.h) continue;
+        u32 grp = (y << 16) | ((x >> 2) << 4);
+        if (!n || (out[n - 1U] & ~15U) != grp) {
+            if (n + 2U >= cap_words) return 0U;
+            out[n++] = grp;
+        }
+        out[n - 1U] |= (1U << (x & 3U));
+    }
+    if (n + 2U > cap_words) return 0U;
+    out[n++] = DDX_END_POINT;
+    if (n & 1U) out[n++] = DDX_END_POINT;
+    return n * 4U;
+}
+static int ddx_build_bank(struct ddx_workspace *ws, u32 b) {
+    u8 *ph = cp_dma_read_span(DDX_BANKS[b] + 8U, 12U, 0, 0);
+    if (!ph) return 0;
+    u32 head[3];
+    ddx_cpy(head, ph, 12U);
+    if (head[2] != 25U || head[0] < 0x01000000U || head[0] >= 0x7F000000U || (head[0] & 15U)) return 0;
+    g_ddx_plan.base[b] = head[0];
+    ws->count = 0U;
+    static const u32 ids[4] = { 18U, 20U, 5U, 6U };
+    for (u32 j = 0; j < 4U; j++) {
+        u32 id = ids[j], slot = 2U * b + (j & 1U);
+        struct ddx_table t;
+        if (!ddx_fetch_table(b, id, &t) || !ddx_geom_valid(&t.geom)) return 0;
+        if ((t.span.offset & 3U) || t.span.bytes < 4U || t.span.bytes > DDX_MAX_RAW_BYTES || (t.span.bytes & 3U)) return 0;
+        u64 src_va = (u64)head[0] + (u64)t.span.offset;
+        if (src_va < 0x01000000ULL || src_va + (u64)t.span.bytes > 0x7F000000ULL) return 0;
+        if (!ddx_cp_transfer((u32)src_va, (u8 *)ws->raw, t.span.bytes, 0)) return 0;
+        if (j < 2U) {
+            if (!ddx_unpack(ws, &t)) return 0;
+            if (j == 1U) ddx_heapsort_u32(ws->points, ws->count);
+            continue;
+        }
+        u32 *dst = ws->packed + (ws->pack_used / 4U);
+        u32 cap_words = (DDX_MAX_PACKED_BYTES - ws->pack_used) / 4U;
+        if (ddx_pack(ws, t.geom, dst, cap_words) != t.span.bytes || !mem_eq((const u8 *)dst, (const u8 *)ws->raw, t.span.bytes))
+            return 0;
+        struct ddx_change *c = &g_ddx_plan.slot[slot];
+        c->stock = t;
+        c->og.geom = t.geom;
+        c->og.geom.y = 214U;
+        c->og.geom.h = 3884U;
+        c->og.span.bytes = ddx_pack(ws, c->og.geom, dst, cap_words);
+        if (!c->og.span.bytes) return 0;
+        c->pack_off = ws->pack_used;
+        ws->pack_used += (c->og.span.bytes + 15U) & ~15U;
+    }
+    return 1;
+}
+static int apply_og_ddx_impl(int enable) {
+    if (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE)) return 0;
+    cp_lock();
+    struct cp_session s;
+    int ok = 0;
+    if (!cp_session_open(&s)) { cp_unlock(); return 0; }
+    if (!verify_cp_code_guards()) goto out;
+    if (enable && g_ddx_plan.prepared) {
+        u8 *ph = cp_dma_read_span(DDX_CAVE_BASE, DDX_HDR_SIZE, 0, 0);
+        u32 hdr[4] = { 0U, 0U, 0U, 0U };
+        if (!ph) goto out;
+        ddx_cpy(hdr, ph, DDX_HDR_SIZE);
+        if (hdr[0] != DDX_MAGIC || hdr[2] != DDX_MAGIC || hdr[1] != g_ddx_plan.total_bytes) {
+            g_ddx_plan.prepared = 0;
+            g_ddx_plan.active = 0;
+        }
+    }
+    if (!g_ddx_plan.prepared) {
+        if (!enable) { ok = 1; goto out; }
+        u8 *ph = cp_dma_read_span(DDX_CAVE_BASE, DDX_HDR_SIZE, 0, 0);
+        if (!ph) goto out;
+        u32 hdr[4]; ddx_cpy(hdr, ph, DDX_HDR_SIZE);
+        int is_zero = (hdr[0] == 0U && hdr[1] == 0U && hdr[2] == 0U && hdr[3] == 0U);
+        int is_ours = (hdr[0] == DDX_MAGIC && hdr[2] == DDX_MAGIC);
+        if (!is_zero && !is_ours) goto out;
+        g_ddx_ws.pack_used = 0U;
+        if (!ddx_build_bank(&g_ddx_ws, 0U) || !ddx_build_bank(&g_ddx_ws, 1U)) goto out;
+        if (!g_ddx_ws.pack_used || g_ddx_ws.pack_used > DDX_MAX_PACKED_BYTES) goto out;
+        u32 base_buf = DDX_CAVE_BASE + DDX_HDR_SIZE;
+        for (u32 i = 0; i < 4U; i++) {
+            struct ddx_change *c = &g_ddx_plan.slot[i];
+            u32 dst_va = base_buf + c->pack_off;
+            const u8 *src = (const u8 *)g_ddx_ws.packed + c->pack_off;
+            c->og.span.offset = dst_va - g_ddx_plan.base[i / 2U];
+            if (!ddx_cp_transfer(dst_va, (u8 *)src, c->og.span.bytes, 1) ||
+                !ddx_cp_transfer(dst_va, (u8 *)g_ddx_ws.raw, c->og.span.bytes, 0) ||
+                !mem_eq(src, (const u8 *)g_ddx_ws.raw, c->og.span.bytes)) goto out;
+        }
+        u32 new_hdr[4] = { DDX_MAGIC, g_ddx_ws.pack_used, DDX_MAGIC, 1U };
+        if (!cp_dma_write_contig(DDX_CAVE_BASE, (const u8 *)new_hdr, DDX_HDR_SIZE)) goto out;
+        g_ddx_plan.total_bytes = g_ddx_ws.pack_used;
+        g_ddx_plan.prepared = 1;
+    }
+    if (!enable && !g_ddx_plan.active) { ok = 1; goto out; }
+    for (u32 i = 0; i < 4U; i++) {
+        u32 b = i / 2U, id = 5U + (i & 1U);
+        const struct ddx_change *c = &g_ddx_plan.slot[i];
+        const struct ddx_table *to = enable ? &c->og : &c->stock;
+        u8 *pb = cp_dma_read_span(DDX_BANKS[b] + 8U, 4U, 0, 0);
+        if (!pb || ddx_rd32(pb) != g_ddx_plan.base[b]) goto out;
+        if (!cp_dma_write_contig(ddx_span_addr(b, id), (const u8 *)&to->span, 8U) ||
+            !cp_dma_write_contig(ddx_geom_addr(b, id), (const u8 *)&to->geom, 12U)) goto out;
+    }
+    g_ddx_plan.active = enable ? 1 : 0;
+    ok = 1;
+out:
+    cp_session_close(&s);
+    cp_unlock();
+    return ok;
+}
+
 /* Exported symbols (NEVER referenced internally -> 0 R_AARCH64_GLOB_DAT!) */
 __attribute__((visibility("default"))) int a6700_get_look_pack(void) {
     return get_look_pack_impl();
@@ -1123,6 +1384,9 @@ __attribute__((visibility("default"))) int a6700_get_desq_on(void) {
 }
 __attribute__((visibility("default"))) int a6700_apply_desq(int enable) {
     return apply_desq_impl(enable);
+}
+__attribute__((visibility("default"))) int a6700_apply_og_ddx(int enable) {
+    return apply_og_ddx_impl(enable);
 }
 
 /* ---- Stage 1: Relocate self to volatile RAM /tmp_wbshd & pin globally ---- */

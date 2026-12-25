@@ -166,6 +166,18 @@ class ZeroFlashAndPayloadTests(unittest.TestCase):
             apk_bytes = (android_assets / fname).read_bytes()
             self.assertEqual(root_bytes, apk_bytes, f"Android asset drift in {fname}")
 
+    def test_wildpilot_sd_modules_verified(self):
+        wp_script = REPO_ROOT / "wildpilot" / "build_wildpilot.py"
+        self.assertTrue(wp_script.is_file(), "Missing wildpilot/build_wildpilot.py")
+        res = subprocess.run(
+            [sys.executable, str(wp_script), "--verify-only"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, f"WildPilot audit failed:\n{res.stdout}\n{res.stderr}")
+        self.assertIn("passed 100%", res.stdout)
+
     def test_mac_scripts_strict_lf(self):
         for fname in ("Project_Wildcard_a6700.command", "setup_mac.command"):
             p = REPO_ROOT / "mac" / fname
@@ -348,6 +360,66 @@ class ReleasePackagerTests(unittest.TestCase):
                 zi = zf.getinfo("Project_Wildcard_a6700/mac/Project_Wildcard_a6700.command")
                 self.assertEqual(zi.create_system, 3)
                 self.assertEqual((zi.external_attr >> 16) & 0o777, 0o755)
+
+
+class WildcardV2UpgradesTests(unittest.TestCase):
+    def test_v2_sq_guard_ddx_and_stock_restore_embedded(self):
+        menu_bin = (REPO_ROOT / "payloads" / "a6700_og_menu_ram.so").read_bytes()
+        looks_bin = (REPO_ROOT / "payloads" / "a6700_looks_pack_ram.so").read_bytes()
+        restore_bin = (REPO_ROOT / "payloads" / "a6700_cc_restore_stock.so").read_bytes()
+        self.assertIn(b"Exit S&Q\x00", menu_bin)
+        self.assertIn(b"a6700_apply_og_ddx\x00", menu_bin)
+        self.assertIn(b"a6700_apply_og_ddx\x00", looks_bin)
+        # Verify exact Sony factory slot 28 & 29 constants (Issue #12 / PR #13) are present
+        s28 = bytes([0xe5, 0xff, 0x09, 0x00, 0xe5, 0xff, 0x09, 0x00, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff])
+        s29 = bytes([0xd9, 0xff, 0x0b, 0x00, 0xd9, 0xff, 0x0b, 0x00, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff, 0xc0, 0xff])
+        for name, blob in (("restore", restore_bin), ("looks", looks_bin)):
+            self.assertIn(s28, blob, f"{name} missing factory slot 28 bytes")
+            self.assertIn(s29, blob, f"{name} missing factory slot 29 bytes")
+
+    def test_android_assets_payloads_synced_with_manifest(self):
+        manifest = runner.load_manifest_hashes()
+        assets_dir = REPO_ROOT / "android" / "app" / "src" / "main" / "assets" / "payloads"
+        assets_manifest = json.loads((assets_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            {m["file"]: m["sha256"] for m in assets_manifest["modules"]},
+            manifest,
+        )
+        for fn in (
+            "a6700_looks_pack_ram.so",
+            "a6700_og_menu_ram.so",
+            "a6700_cc_restore_stock.so",
+            "a6700_shutter_ram.so",
+            "a6700_sd_bypass_ram.so",
+            "a6700_cine_ei_ram.so",
+            "a6700_desq_ram.so",
+            "a6700_fl23_ram.so",
+            "a6700_fuji_ram.so",
+        ):
+            p = assets_dir / fn
+            self.assertTrue(p.is_file(), f"Missing Android asset {fn}")
+            self.assertEqual(hashlib.sha256(p.read_bytes()).hexdigest(), manifest[fn])
+
+    def test_saved_preset_roundtrip_and_step_ordering(self):
+        with tempfile.TemporaryDirectory() as td:
+            pfile = Path(td) / "wildcard_preset.json"
+            saved = {"shutter": True, "sd_bypass": True, "cine_ei": False, "desq": True, "look": "fuji"}
+            runner.save_preset(saved, path=pfile)
+            loaded = runner.load_saved_preset(path=pfile)
+            self.assertEqual(loaded, saved)
+            steps = runner.build_wildcard_steps(loaded)
+            files = [s[1] for s in steps]
+            self.assertEqual(
+                files,
+                [
+                    "a6700_looks_pack_ram.so",
+                    "a6700_fuji_ram.so",
+                    "a6700_shutter_ram.so",
+                    "a6700_sd_bypass_ram.so",
+                    "a6700_desq_ram.so",
+                    "a6700_og_menu_ram.so",
+                ],
+            )
 
 
 if __name__ == "__main__":

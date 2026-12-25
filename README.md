@@ -22,13 +22,26 @@
 
 ---
 
-One 10-second USB plug-in from **Android (USB-OTG)**, **macOS**, or **Windows (Zero Zadig)** installs three native Sony menus directly into camera RAM (**Wild Shooting**, **Wild Looks**, and **Wild Setup**) — giving you instant on-camera toggles for **4K 3:2 Open Gate (`3840 × 2560`, 24p NTSC / 25p & 50p PAL)**, **independent 3:2 Playback Fix**, **Hardware 1.3x Anamorphic De-Squeeze (`2.31:1` on LCD, EVF & HDMI + synced AF boxes)**, **FX30 Cine EI / Cine EI Quick**, **SD Card Speed Bypass**, **Power-Off Shutter Curtain**, **Worldwide 5GHz Wi-Fi Unlock**, and a live **Creative Look Pack Switcher** (**Stock**, **FL2 / FL3**, **Fujifilm**, and **Leica** with live native Sony menu names and built-in **Recommended WB** on-camera notes).
+One 10-second USB plug-in from **Android (USB-OTG)**, **macOS**, or **Windows (Zero Zadig)** installs three native Sony menus directly into camera RAM (**Wild Shooting**, **Wild Looks**, and **Wild Setup**) — with **One-Tap Saved Startup Presets**, **per-camera Open Gate hot-pixel fixing**, **automatic S&Q / Time-Lapse crash guard**, **4K 3:2 Open Gate (`3840 × 2560`, 24p NTSC / 25p & 50p PAL)**, **independent 3:2 Playback Fix**, **Hardware 1.3x Anamorphic De-Squeeze (`2.31:1` on LCD, EVF & HDMI + synced AF boxes)**, **FX30 Cine EI / Cine EI Quick**, **SD Card Speed Bypass**, **Power-Off Shutter Curtain**, **Worldwide 5GHz Wi-Fi Unlock**, and a live **Creative Look Pack Switcher** (**Stock**, **FL2 / FL3**, **Fujifilm**, and **Leica** with live native Sony menu names, 100% factory-exact Stock restore, and built-in **Recommended WB** on-camera notes).
+
+See **[CHANGELOG.md](CHANGELOG.md)** for full plain-English release notes on every update.
 
 Nothing is **ever** written to camera flash. Pulling the battery for 10 seconds clears Project Wildcard from RAM and returns your camera firmware to stock (**NOT a factory reset** — your custom buttons, My Menu, Memory Recall presets, user LUTs, and personal settings stay completely untouched).
 
 ---
 
-## 1-Click Download
+## Two Ways to Run Project Wildcard
+
+Choose whichever style fits your workflow — both give you the **exact same native Wild Shooting, Wild Looks, and Wild Setup menus**:
+
+| Mode | How It Loads | Camera Flash | Best For |
+|---|---|---|---|
+| **1. Zero-Flash (USB / Android)** *(Default)* | 10-second USB plug-in from Android, macOS, or Windows | **0 bytes written** (100% RAM-only; battery pull restores stock) | Zero firmware changes, instant try-out, field USB-OTG loading |
+| **2. [WildPilot v2.0 (SD Auto-Boot + Native `Fn` Menu)](docs/WILDPILOT.md)** *(New!)* | Boots automatically from your SD card (`pilot/`) on every battery swap — **zero USB cable!** Optional **`MenuUI v0.6.0`** mode puts Open Gate & Wild Looks right in Sony's built-in **`Fn` menu**! | Uses external **[Pilot](https://github.com/Himpq/Pilot)** AP-only loader *(no sensor-chip flash, zero vanilla Pilot clutter)* | Semi-permanent daily shooting with zero cable after battery swaps |
+
+---
+
+## 1-Click Download (Zero-Flash USB / Android)
 
 Grab the ready-to-run release from the **[Latest Release](https://github.com/Mehanna98/Project-Wildcard-a6700/releases/latest)** page:
 
@@ -76,7 +89,7 @@ Core video and shooting toggles right near the top of Sony's Red Shooting menu (
 
 | Toggle | What It Unlocks | Where to Use It |
 |---|---|---|
-| **4K Open Gate (3:2)** | Full-sensor **`3840 × 2560` (3:2, 10-bit 4:2:2)** across **XAVC HS 4K, XAVC S 4K, and XAVC S-I 4K All-Intra** (**24p NTSC / 25p & 50p PAL**) with native 3:2 MP4 headers and synced Gyroflow metadata (`18.76 ms` readout) — or cleanly back to stock `16:9`. Built-in frame-rate guard hides unsupported `30p / 60p / 100p / 120p` while ON. | Movie mode (`4K` formats show an **`OG`** badge when ON; switch to `24p` NTSC or `25p/50p` PAL before toggling ON) |
+| **4K Open Gate (3:2)** | Full-sensor **`3840 × 2560` (3:2, 10-bit 4:2:2)** across **XAVC HS 4K, XAVC S 4K, and XAVC S-I 4K All-Intra** (**24p NTSC / 25p & 50p PAL**) with native 3:2 MP4 headers, **per-camera hot-pixel defect map fix**, **automatic S&Q / Time-Lapse crash guard**, and synced Gyroflow metadata (`18.76 ms` readout) — or cleanly back to stock `16:9`. Built-in frame-rate guard hides unsupported `30p / 60p / 100p / 120p` while ON. | Movie mode (`4K` formats show an **`OG`** badge when ON; switch to `24p` NTSC or `25p/50p` PAL before toggling ON) |
 | **3:2 Playback Fix** | Enables in-camera playback of `3840 × 2560` Open Gate clips (switches Sony's decoder to the 671 MB 8K pool). Automatically follows Open Gate **and** can be toggled **OFF** independently anytime if Album ↔ Shooting feels slower. | Playback / Movie mode (instant, zero reboot) |
 | **De-Squeeze (1.3x)** | True real-time hardware **1.3x (`2.31:1`) anamorphic de-squeeze** across **LCD, EVF, and HDMI** with synchronized **AF / Eye-AF / Touch Tracking boxes** — zero cropping, zero flash writes, zero CP code patches. Toggles cleanly alongside **4K Open Gate (3:2)** in any order. | Movie & Stills modes (`OFF` by default; toggle `ON` when using a 1.3x / 1.33x anamorphic lens) |
 | **Cine EI / Quick** | Unlocks Sony FX30-style **Cine EI** & **Cine EI Quick** with dual Base ISO (`800 / 2500`) + LUT monitoring. | After ON here, open **`Shooting → Image Quality/Rec → Log Shooting Setting`** |
@@ -160,6 +173,7 @@ Unloading only clears Project Wildcard from RAM — **it is NOT a factory reset*
 
 ## Documentation
 
+- **[WildPilot Auto-Boot Guide (`docs/WILDPILOT.md`)](docs/WILDPILOT.md)** — Semi-permanent SD-card auto-boot setup (pure Wildcard menus on every battery swap with zero USB cable and zero vanilla Pilot clutter).
 - **[Safety & Zero-Flash Architecture (`docs/SAFETY.md`)](docs/SAFETY.md)** — Exact SHA-256 verification, BIONZ X wrong-camera blocklist, 4K frame-rate guard, and building all 20 `.so` modules from C source (`src/`).
 - **[Troubleshooting (`docs/TROUBLESHOOTING.md`)](docs/TROUBLESHOOTING.md)** — Plain-English fixes for Windows/macOS/Android setup, `3:2 Playback Fix`, `Use 24p`/`Use 25/50p`, `dmm_57f_already_divided`, and Cine EI revert.
 - **[Wild Looks & WB Guide (`docs/CREATIVE_LOOKS.md`)](docs/CREATIVE_LOOKS.md)** — Full slot map, Recommended White Balance cheat sheet for Fujifilm and Leica looks, and `v4.1` Lmat color-science breakdown.
@@ -171,7 +185,7 @@ Unloading only clears Project Wildcard from RAM — **it is NOT a factory reset*
 Project Wildcard a6700 is built with gratitude on top of open Sony BIONZ XR camera research by the community:
 
 - **[ArcaneLantern](https://github.com/ArcaneLantern)** — A7 IV & A7S III Open Gate architecture, ISP 3000-byte record mapping, DMM raw write buffer sizing, `lcdfill_v2`, `ogfile2560`, and macOS `ioreg`/`libusb-package` USB takeover methodology.
-- **[FireHydrant / Himpq](https://github.com/himpq)** — Jiritsu USB service transport (`jiritsu.py`, MIT License) and BIONZ XR research.
+- **[FireHydrant / Himpq](https://github.com/himpq)** & **[Pilot](https://github.com/Himpq/Pilot)** — Jiritsu USB service transport (`jiritsu.py`, MIT License), the open-source Pilot AP module framework (GPLv3) powering **WildPilot** SD auto-boot, and BIONZ XR research.
 - **[ma1co / Sony-PMCA-RE](https://github.com/ma1co/Sony-PMCA-RE)** — Sony MSC → Service Mode authentication (`sony-pmca-re`, MIT License).
 - **[Pete Batard / libwdi](https://github.com/pbatard/libwdi)** — Official `wdi-simple.exe` (LGPL-3.0, compiled reproducibly in GitHub Actions from tag `v1.5.1` for desktop release ZIPs).
 - **Powerful6700 / A7C II & a6700 community researchers**, **[Erlla/sony-a7m4-custom-firmware](https://github.com/Erlla/sony-a7m4-custom-firmware)**, **[DavidBuchanan314/fwtool.py](https://github.com/DavidBuchanan314/fwtool.py)**, and **[leogenot/sony-a7iv-feature-research](https://github.com/leogenot/sony-a7iv-feature-research)** — foundational BIONZ XR analysis, Cine EI, FX2 FL2/FL3, and feature flag research.

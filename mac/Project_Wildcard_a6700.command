@@ -57,7 +57,7 @@ run_as_root() {
 # Optional direct CLI passthrough (e.g., ./Project_Wildcard_a6700.command --doctor or --clean)
 if [ "$#" -gt 0 ]; then
   case " $* " in
-    *" --dry-run "*|*" --doctor "*|*" -h "*|*" --help "*)
+    *" --dry-run "*|*" --doctor "*|*" --preset "*|*" --guide "*|*" -h "*|*" --help "*)
       "$PY" -I -B "$RUNNER" "$@"
       exit $?
       ;;
@@ -81,13 +81,16 @@ echo "  3. Connect USB cable in Mass Storage (MSC) mode."
 echo "     (Close Photos / Image Capture if they open automatically.)"
 echo ""
 echo "  [Return]  Load Project Wildcard a6700 (Wild Shooting / Looks / Setup)"
+echo "  [l]       Load Wildcard + your Saved Startup Preset (1-tap)"
+echo "  [p]       Configure Saved Startup Preset (offline -- no sudo needed)"
+echo "  [h]       Camera Menu Guide & Safe Removal Help"
 echo "  [s]       System & USB status check (Doctor -- no sudo needed)"
 echo "  [c]       Clean leftover camera temp files (/tmp/jiritsu)"
 echo "  [r]       Restore Creative Looks to 100% factory stock"
 echo "  [d]       Offline safety & SHA-256 payload check (zero USB)"
 echo "  [q]       Quit"
 echo ""
-read -r -p "Press Return to load Project Wildcard (or type s / c / r / d / q): " CHOICE
+read -r -p "Press Return to load Project Wildcard (or type l / p / h / s / c / r / d / q): " CHOICE
 
 case "$CHOICE" in
   ""|y|Y|go|GO)
@@ -121,6 +124,22 @@ case "$CHOICE" in
       echo "============================================================"
     fi
     pause_and_exit "$rc"
+    ;;
+  l|L)
+    echo ""
+    echo "Loading Project Wildcard a6700 + Saved Startup Preset..."
+    run_as_root --load-preset
+    pause_and_exit $?
+    ;;
+  p|P)
+    echo ""
+    "$PY" -I -B "$RUNNER" --preset
+    pause_and_exit $?
+    ;;
+  h|H)
+    echo ""
+    "$PY" -I -B "$RUNNER" --guide
+    pause_and_exit $?
     ;;
   s|S)
     echo ""

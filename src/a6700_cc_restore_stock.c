@@ -326,6 +326,26 @@ static int cp_dma_eq_pmap14(u32 base_va, const u8 exp[FUJI_PMAP_SPARSE_COUNT]) {
     return (p != 0) && pmap14_eq(p, exp);
 }
 
+/* Sony a6700 FW v2.00 factory-stock Chroma (0x02A40001) constants in slots 28 & 29:
+ *   slot 28 (+0x180 = unit0 + 0x1950): [-27, 9, -27, 9, -64, -64, -64, -64]
+ *   slot 29 (+0x1C0 = unit0 + 0x1990): [-39, 11, -39, 11, -64, -64, -64, -64]
+ * Restoring these exact bytes keeps CP unit 0 byte-identical to factory stock (Issue #12). */
+static const u8 U01_SLOT28_STOCK16[16] = {
+    0xe5,0xff,0x09,0x00, 0xe5,0xff,0x09,0x00, 0xc0,0xff,0xc0,0xff, 0xc0,0xff,0xc0,0xff
+};
+static const u8 U01_SLOT29_STOCK16[16] = {
+    0xd9,0xff,0x0b,0x00, 0xd9,0xff,0x0b,0x00, 0xc0,0xff,0xc0,0xff, 0xc0,0xff,0xc0,0xff
+};
+static u8 g_u01_stock_512[FUJI_U01_SCRUB_LEN];
+
+static void build_u01_stock_512(void) {
+    for (u32 i = 0; i < FUJI_U01_SCRUB_LEN; i++) g_u01_stock_512[i] = 0U;
+    for (u32 i = 0; i < 16U; i++) {
+        g_u01_stock_512[0x180U + i] = U01_SLOT28_STOCK16[i];
+        g_u01_stock_512[0x1C0U + i] = U01_SLOT29_STOCK16[i];
+    }
+}
+
 static int cp_dma_zero_chunked(u32 cp_va, u32 total_len) {
     u32 off = 0;
     while (off < total_len) {
@@ -433,7 +453,8 @@ __attribute__((visibility("default"))) void _init(void) {
         if (m2) { out_s("BEFORE_U0D_PMAP41="); out_hex_bytes(m2, 8U); out_s("\n"); }
     }
 
-    /* Safe reverse-order restore: direct descs FIRST -> mode-table -> pmaps -> zero aux descs & caves LAST */
+    /* Safe reverse-order restore: direct descs FIRST -> mode-table -> pmaps -> aux descs, exact U01 stock & caves LAST */
+    build_u01_stock_512();
     u32 errs = 0;
     for (u32 i = 0; i < FUJI_DESC_COUNT; i++) {
         if (!cp_dma_write_contig(FUJI_DESCS[i].cp_va, FUJI_DESCS[i].stock, 28U)) errs++;
@@ -446,7 +467,7 @@ __attribute__((visibility("default"))) void _init(void) {
     for (u32 i = 0; i < FUJI_AUX_DESC_COUNT; i++) {
         if (!cp_dma_write_contig(FUJI_AUX_DESCS[i].cp_va, g_zeros, 28U)) errs++;
     }
-    if (!cp_dma_zero_chunked(FUJI_U01_SLOTS_VA, FUJI_U01_SCRUB_LEN)) errs++;
+    if (!cp_dma_write_contig(FUJI_U01_SLOTS_VA, g_u01_stock_512, FUJI_U01_SCRUB_LEN)) errs++;
     for (u32 s = 0; s < FUJI_U0D_SCRUB_SLOTS; s++) {
         if (!cp_dma_zero_chunked(FUJI_U0D_SLOTS_VA + s * FUJI_U0D_SLOT_STRIDE, FUJI_U0D_SLOT_STRIDE)) errs++;
     }
@@ -468,7 +489,10 @@ __attribute__((visibility("default"))) void _init(void) {
     }
     if (!cp_dma_eq_pmap14(FUJI_U01_PMAP_BASE_VA, FUJI_PMAP14_STOCK)) rb++;
     if (!cp_dma_eq_pmap14(FUJI_U0D_PMAP_BASE_VA, FUJI_PMAP14_STOCK)) rb++;
-    if (!cp_dma_is_zero_chunked(FUJI_U01_SLOTS_VA, FUJI_U01_SCRUB_LEN)) rb++;
+    {
+        u8 *p_u01 = cp_dma_read_span(FUJI_U01_SLOTS_VA, FUJI_U01_SCRUB_LEN, 0, 0);
+        if (!p_u01 || !mem_eq(p_u01, g_u01_stock_512, FUJI_U01_SCRUB_LEN)) rb++;
+    }
     for (u32 s = 0; s < FUJI_U0D_SCRUB_SLOTS; s++) {
         if (!cp_dma_is_zero_chunked(FUJI_U0D_SLOTS_VA + s * FUJI_U0D_SLOT_STRIDE, FUJI_U0D_SLOT_STRIDE)) rb++;
     }

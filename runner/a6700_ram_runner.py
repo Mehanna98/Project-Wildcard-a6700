@@ -52,6 +52,7 @@ REPO_ROOT = RUNNER_DIR.parent
 PAYLOAD_DIR = REPO_ROOT / "payloads"
 MANIFEST_PATH = PAYLOAD_DIR / "manifest.json"
 LOGS_DIR = REPO_ROOT / "logs"
+PRESET_PATH = LOGS_DIR / "wildcard_preset.json"
 
 PMCA_DIR = RUNNER_DIR / "third_party" / "sony-pmca-re"
 JIRITSU_DIR = RUNNER_DIR / "third_party" / "firehydrant"
@@ -813,21 +814,134 @@ def _run_multi_session(
     return results
 
 
-def cmd_wildcard(jiritsu_mod=None) -> list[tuple[str, str]]:
+DEFAULT_PRESET: dict = {
+    "shutter": False,
+    "sd_bypass": False,
+    "cine_ei": False,
+    "desq": False,
+    "look": "stock",  # "stock" | "fl23" | "fuji"
+}
+
+
+def load_saved_preset(path: Path = PRESET_PATH) -> dict:
+    preset = dict(DEFAULT_PRESET)
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for k in ("shutter", "sd_bypass", "cine_ei", "desq"):
+                    if k in raw:
+                        preset[k] = bool(raw[k])
+                if raw.get("look") in ("stock", "fl23", "fuji"):
+                    preset["look"] = str(raw["look"])
+        except Exception:
+            pass
+    return preset
+
+
+def save_preset(preset: dict, path: Path = PRESET_PATH) -> Path:
+    clean = {
+        "shutter": bool(preset.get("shutter", False)),
+        "sd_bypass": bool(preset.get("sd_bypass", False)),
+        "cine_ei": bool(preset.get("cine_ei", False)),
+        "desq": bool(preset.get("desq", False)),
+        "look": preset.get("look", "stock") if preset.get("look") in ("stock", "fl23", "fuji") else "stock",
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(clean, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def build_wildcard_steps(preset: dict | None = None) -> list[tuple[str, str, str]]:
+    """Build the ordered 1-session payload list for Project Wildcard + optional preset toggles."""
+    p = preset or DEFAULT_PRESET
+    steps: list[tuple[str, str, str]] = [
+        ("Wild Looks Pack (Stock / FL2-FL3 / Fujifilm / Leica)", "a6700_looks_pack_ram.so", "wildcard_1_looks_pack"),
+    ]
+    look = p.get("look", "stock")
+    if look == "fl23":
+        steps.append(("Preset: FX2 FL2 (IN) & FL3 (SH)", "a6700_fl23_ram.so", "wildcard_preset_fl23"))
+    elif look == "fuji":
+        steps.append(("Preset: Fujifilm 8-Sim Pack", "a6700_fuji_ram.so", "wildcard_preset_fuji"))
+    if p.get("shutter"):
+        steps.append(("Preset: Power-Off Shutter Curtain", "a6700_shutter_ram.so", "wildcard_preset_shutter"))
+    if p.get("sd_bypass"):
+        steps.append(("Preset: SD Card Speed Bypass", "a6700_sd_bypass_ram.so", "wildcard_preset_sd"))
+    if p.get("cine_ei"):
+        steps.append(("Preset: Cine EI / Quick", "a6700_cine_ei_ram.so", "wildcard_preset_cine"))
+    if p.get("desq"):
+        steps.append(("Preset: 1.3x Anamorphic De-Squeeze", "a6700_desq_ram.so", "wildcard_preset_desq"))
+    steps.append(("Native Wild Shooting + Wild Looks + Wild Setup Menus", "a6700_og_menu_ram.so", "wildcard_2_menus"))
+    return steps
+
+
+def cmd_guide() -> None:
+    print(
+        "\n============================================================\n"
+        "  PROJECT WILDCARD a6700 -- CAMERA MENU GUIDE\n"
+        "============================================================\n"
+        "  1. Wild Shooting\n"
+        "     Shooting (Red) -> Shooting Mode -> Wild Shooting\n"
+        "       - 4K Open Gate (3:2)  [Hot-Pixel Fix + S&Q Auto-Guard]\n"
+        "       - 3:2 Playback Fix\n"
+        "       - De-Squeeze (1.3x)\n"
+        "       - Cine EI / Quick (Shooting -> Image Quality/Rec -> Log Shooting)\n"
+        "\n"
+        "  2. Wild Looks\n"
+        "     Exposure/Color (Pink) -> Color/Tone -> Wild Looks\n"
+        "       - Switch live: Stock | FL2 / FL3 | Fujifilm | Leica\n"
+        "\n"
+        "  3. Wild Setup\n"
+        "     Setup (Yellow) -> Operation Customize -> Wild Setup\n"
+        "       - SD Speed Bypass\n"
+        "       - Power-Off Shutter (Setup -> Setup Option -> Anti-dust Function)\n"
+        "       - 5GHz Wi-Fi\n"
+        "\n"
+        "  SAFE REMOVAL (100% Factory Stock, Keeps Your Settings):\n"
+        "    1. Run --restore-looks (restores exact factory Creative Look tables).\n"
+        "    2. Turn camera OFF normally once, then pull battery for 10 seconds.\n"
+        "============================================================\n"
+    )
+
+
+def cmd_configure_preset(path: Path = PRESET_PATH) -> dict:
+    cur = load_saved_preset(path)
+    print("\n=== CONFIGURE ONE-TAP STARTUP PRESET ===")
+    print("Choose which features auto-enable whenever you load with your preset:\n")
+
+    def ask_yn(label: str, default: bool) -> bool:
+        dtxt = "Y/n" if default else "y/N"
+        ans = input(f"  {label} [{dtxt}]: ").strip().lower()
+        if not ans:
+            return default
+        return ans in ("y", "yes", "1", "on")
+
+    cur["shutter"] = ask_yn("Enable Power-Off Shutter Curtain?", cur["shutter"])
+    cur["sd_bypass"] = ask_yn("Enable SD Card Speed Bypass?", cur["sd_bypass"])
+    cur["cine_ei"] = ask_yn("Enable Cine EI / Quick?", cur["cine_ei"])
+    cur["desq"] = ask_yn("Enable 1.3x Anamorphic De-Squeeze?", cur["desq"])
+    look_ans = input(f"  Default Look Pack (stock / fl23 / fuji) [{cur['look']}]: ").strip().lower()
+    if look_ans in ("stock", "fl23", "fuji"):
+        cur["look"] = look_ans
+    out = save_preset(cur, path)
+    print(f"\n[OK] Saved startup preset to {out}:")
+    print(f"     {json.dumps(cur)}")
+    return cur
+
+
+def cmd_wildcard(jiritsu_mod=None, preset: dict | None = None) -> list[tuple[str, str]]:
     """Install Project Wildcard a6700 native menus (Wild Shooting / Wild Looks / Wild Setup)."""
+    steps = build_wildcard_steps(preset)
     return _run_multi_session(
         banner_title="PROJECT WILDCARD a6700 (FW v2.00) -- NATIVE RAM MENUS",
-        steps=[
-            ("Wild Looks Pack (Stock / FL2-FL3 / Fujifilm / Leica)", "a6700_looks_pack_ram.so", "wildcard_1_looks_pack"),
-            ("Native Wild Shooting + Wild Looks + Wild Setup Menus", "a6700_og_menu_ram.so",    "wildcard_2_menus"),
-        ],
+        steps=steps,
         done_lines=[
             "PROJECT WILDCARD a6700 IS LIVE IN CAMERA RAM!",
             "You can unplug USB now. Open your camera menus:",
             "  1. Shooting -> Shooting Mode -> Wild Shooting",
-            "     (4K Open Gate 3:2 | 3:2 Playback Fix | De-Squeeze 1.3x | Cine EI / Quick)",
+            "     (4K Open Gate 3:2 w/ Hot-Pixel Fix & S&Q Guard | 3:2 Playback | De-Squeeze | Cine EI)",
             "  2. Exposure/Color -> Color/Tone -> Wild Looks",
-            "     (Starts on Stock; live switch to FL2 / FL3, Fujifilm, or Leica + Rec WB notes)",
+            "     (Live switch: Stock | FL2 / FL3 | Fujifilm | Leica + Rec WB notes)",
             "  3. Setup -> Operation Customize -> Wild Setup",
             "     (SD Speed Bypass | Power-Off Shutter | 5GHz Wi-Fi)",
         ],
@@ -879,6 +993,9 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Project Wildcard a6700 -- Zero-flash RAM-only runner (FW v2.00)")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--wildcard",       action="store_true", help="Install Project Wildcard native menus (Wildcard + Creative Looks 8-Sim Fuji / FX2 / Stock)")
+    g.add_argument("--load-preset",    action="store_true", help="Load Project Wildcard + your saved one-tap startup preset in one USB session")
+    g.add_argument("--preset",         action="store_true", help="Configure & save your one-tap startup preset (offline, no USB)")
+    g.add_argument("--guide",          action="store_true", help="Print the in-camera menu map & safe removal guide (offline, no USB)")
     g.add_argument("--og-menu",        action="store_true", help="Alias for --wildcard")
     g.add_argument("--doctor",         action="store_true", help="Run zero-flash integrity checks + passive USB status diagnostics")
     g.add_argument("--dry-run",        action="store_true", help="Verify all payloads & Python USB stack offline (no USB)")
@@ -924,6 +1041,12 @@ def main() -> None:
         cmd_clean()
     elif args.wildcard or args.og_menu:
         cmd_wildcard()
+    elif args.load_preset:
+        cmd_wildcard(preset=load_saved_preset())
+    elif args.preset:
+        cmd_configure_preset()
+    elif args.guide:
+        cmd_guide()
     elif args.combo:
         cmd_combo(use_fuji=False)
     elif args.combo_fuji:

@@ -376,6 +376,23 @@ static int cp_dma_write_chunked(u32 cp_va, const u8 *src_or_null_zero, u32 total
     return 1;
 }
 
+/* Sony a6700 FW v2.00 factory-stock Chroma (0x02A40001) constants in slots 28 & 29 (Issue #12) */
+static const u8 U01_SLOT28_STOCK16[16] = {
+    0xe5,0xff,0x09,0x00, 0xe5,0xff,0x09,0x00, 0xc0,0xff,0xc0,0xff, 0xc0,0xff,0xc0,0xff
+};
+static const u8 U01_SLOT29_STOCK16[16] = {
+    0xd9,0xff,0x0b,0x00, 0xd9,0xff,0x0b,0x00, 0xc0,0xff,0xc0,0xff, 0xc0,0xff,0xc0,0xff
+};
+static u8 g_u01_stock_512[FUJI_U01_SCRUB_LEN];
+
+static void build_u01_stock_512(void) {
+    for (u32 i = 0; i < FUJI_U01_SCRUB_LEN; i++) g_u01_stock_512[i] = 0U;
+    for (u32 i = 0; i < 16U; i++) {
+        g_u01_stock_512[0x180U + i] = U01_SLOT28_STOCK16[i];
+        g_u01_stock_512[0x1C0U + i] = U01_SLOT29_STOCK16[i];
+    }
+}
+
 /* Safe park-to-Stock & clean rollback helper */
 static int park_stock_and_rollback(int zero_caves) {
     u32 fail = 0;
@@ -391,7 +408,8 @@ static int park_stock_and_rollback(int zero_caves) {
         if (!cp_dma_write_contig(FUJI_AUX_DESCS[i].cp_va, g_zeros, 28U)) fail++;
     }
     if (zero_caves) {
-        if (!cp_dma_write_chunked(FUJI_U01_SLOTS_VA, 0, FUJI_U01_SCRUB_LEN)) fail++;
+        build_u01_stock_512();
+        if (!cp_dma_write_chunked(FUJI_U01_SLOTS_VA, g_u01_stock_512, FUJI_U01_SCRUB_LEN)) fail++;
         for (u32 sl = 0; sl < FUJI_U0D_SCRUB_SLOTS; sl++) {
             if (!cp_dma_write_chunked(FUJI_U0D_SLOTS_VA + sl * FUJI_U0D_SLOT_STRIDE, 0, FUJI_U0D_SLOT_STRIDE)) fail++;
         }
@@ -561,13 +579,18 @@ __attribute__((visibility("default"))) void _init(void) {
     }
 
     /* 1f. Chroma slots 22..28 & Matrix slots 22..28 */
+    build_u01_stock_512();
     {
         u8 *sl = cp_dma_read_span(FUJI_U01_SLOTS_VA, FUJI_U01_SLOTS_LEN, 0, 0);
         if (!sl) { out_s("PRE_FAIL u01_slots_read\n"); pre_errs++; }
         else if (mem_eq(sl, FUJI_U01_SLOTS_NEW, FUJI_U01_SLOTS_LEN)) { /* already 8-sim */ }
         else if (mem_is_zero(sl, FUJI_U01_SLOTS_LEN) ||
-                 (mem_eq(sl, FL23_U01_SLOTS_NEW, FL23_U01_SLOTS_LEN) && mem_is_zero(sl + 256U, FUJI_U01_SLOTS_LEN - 256U)) ||
-                 (legacy4 && mem_is_zero(sl + 256U, FUJI_U01_SLOTS_LEN - 256U))) {
+                 mem_eq(sl, g_u01_stock_512, FUJI_U01_SLOTS_LEN) ||
+                 (mem_eq(sl, FL23_U01_SLOTS_NEW, FL23_U01_SLOTS_LEN) &&
+                  (mem_is_zero(sl + 256U, FUJI_U01_SLOTS_LEN - 256U) ||
+                   mem_eq(sl + 256U, g_u01_stock_512 + 256U, FUJI_U01_SLOTS_LEN - 256U))) ||
+                 (legacy4 && (mem_is_zero(sl + 256U, FUJI_U01_SLOTS_LEN - 256U) ||
+                              mem_eq(sl + 256U, g_u01_stock_512 + 256U, FUJI_U01_SLOTS_LEN - 256U)))) {
             to_apply++;
         } else {
             out_s("PRE_FAIL u01_slots head="); out_hex_bytes(sl, 16); out_s("\n");
@@ -618,7 +641,7 @@ __attribute__((visibility("default"))) void _init(void) {
         if (!cp_dma_write_contig(FUJI_AUX_DESCS[i].cp_va, FUJI_AUX_DESCS[i].target, 28U)) apply_err = 1;
     }
     if (!apply_err && (!cp_dma_write_contig(FUJI_U01_SLOTS_VA, FUJI_U01_SLOTS_NEW, FUJI_U01_SLOTS_LEN) ||
-                       !cp_dma_write_contig(FUJI_U01_SLOTS_VA + FUJI_U01_SLOTS_LEN, g_zeros, FUJI_U01_SCRUB_LEN - FUJI_U01_SLOTS_LEN))) {
+                       !cp_dma_write_contig(FUJI_U01_SLOTS_VA + FUJI_U01_SLOTS_LEN, g_u01_stock_512 + FUJI_U01_SLOTS_LEN, FUJI_U01_SCRUB_LEN - FUJI_U01_SLOTS_LEN))) {
         apply_err = 1;
     }
     for (u32 s = 0; s < FUJI_U0D_SLOT_COUNT && !apply_err; s++) {
