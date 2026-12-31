@@ -116,7 +116,7 @@ class ZeroFlashAndPayloadTests(unittest.TestCase):
         menu_bin = (REPO_ROOT / "payloads" / "a6700_og_menu_ram.so").read_bytes()
         looks_bin = (REPO_ROOT / "payloads" / "a6700_looks_pack_ram.so").read_bytes()
         for needle in (
-            b"Wild Shooting",
+            b"Wildcard Video",
             b"Wild Looks",
             b"Wild Setup",
             b"4K Open Gate (3:2)",
@@ -132,6 +132,7 @@ class ZeroFlashAndPayloadTests(unittest.TestCase):
         ):
             self.assertIn(needle, menu_bin, f"Missing {needle!r} in a6700_og_menu_ram.so")
         self.assertNotIn(b"FTP Transfer", menu_bin)
+        self.assertNotIn(b"Wild Shooting", menu_bin)
 
         for needle in (
             b"Stock\x00",

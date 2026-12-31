@@ -223,14 +223,14 @@ def verify_all() -> None:
         expected_exports=["pilot_module_init", "pilot_module_model_a6700"],
         allowed_syscalls={56, 57, 63, 67, 215, 222, 226},
         required_strings=[
-            b"Wild Shooting", b"Wild Looks", b"Wild Setup",
+            b"Wildcard Video", b"Wild Looks", b"Wild Setup",
             b"4K Open Gate (3:2)", b"3:2 Playback Fix", b"De-Squeeze (1.3x)",
             b"Cine EI / Quick", b"SD Speed Bypass", b"Power-Off Shutter",
-            b"5GHz Wi-Fi", b"Creative Look Pack", b"Boot Stills", b"Init...",
+            b"5GHz Wi-Fi", b"Boot Stills", b"Init...",
             b"Exit S&Q", b"pilot_ui_register_menu_v2",
             b"WILDCARD_MENU",
         ],
-        forbidden_strings=[b"/tmp/jiritsu", b"FTP Transfer", b"FX2 (FL2 / FL3)", b"8-Sim"],
+        forbidden_strings=[b"/tmp/jiritsu", b"FTP Transfer", b"FX2 (FL2 / FL3)", b"8-Sim", b"Wild Shooting"],
     )
     print("[OK] WildPilot offline safety & manifest verification passed 100%!")
 

@@ -871,7 +871,7 @@ def build_wildcard_steps(preset: dict | None = None) -> list[tuple[str, str, str
         steps.append(("Preset: Cine EI / Quick", "a6700_cine_ei_ram.so", "wildcard_preset_cine"))
     if p.get("desq"):
         steps.append(("Preset: 1.3x Anamorphic De-Squeeze", "a6700_desq_ram.so", "wildcard_preset_desq"))
-    steps.append(("Native Wild Shooting + Wild Looks + Wild Setup Menus", "a6700_og_menu_ram.so", "wildcard_2_menus"))
+    steps.append(("Native Wildcard Video + Wild Setup Menus", "a6700_og_menu_ram.so", "wildcard_2_menus"))
     return steps
 
 
@@ -880,18 +880,15 @@ def cmd_guide() -> None:
         "\n============================================================\n"
         "  PROJECT WILDCARD a6700 -- CAMERA MENU GUIDE\n"
         "============================================================\n"
-        "  1. Wild Shooting\n"
-        "     Shooting (Red) -> Shooting Mode -> Wild Shooting\n"
+        "  1. Wildcard Video\n"
+        "     Shooting (Red) -> Media -> Wildcard Video\n"
         "       - 4K Open Gate (3:2)  [Hot-Pixel Fix + S&Q Auto-Guard]\n"
+        "       - Wild Looks          [Stock | FL2 / FL3 | Fujifilm | Leica]\n"
         "       - 3:2 Playback Fix\n"
         "       - De-Squeeze (1.3x)\n"
         "       - Cine EI / Quick (Shooting -> Image Quality/Rec -> Log Shooting)\n"
         "\n"
-        "  2. Wild Looks\n"
-        "     Exposure/Color (Pink) -> Color/Tone -> Wild Looks\n"
-        "       - Switch live: Stock | FL2 / FL3 | Fujifilm | Leica\n"
-        "\n"
-        "  3. Wild Setup\n"
+        "  2. Wild Setup\n"
         "     Setup (Yellow) -> Operation Customize -> Wild Setup\n"
         "       - SD Speed Bypass\n"
         "       - Power-Off Shutter (Setup -> Setup Option -> Anti-dust Function)\n"
@@ -930,7 +927,7 @@ def cmd_configure_preset(path: Path = PRESET_PATH) -> dict:
 
 
 def cmd_wildcard(jiritsu_mod=None, preset: dict | None = None) -> list[tuple[str, str]]:
-    """Install Project Wildcard a6700 native menus (Wild Shooting / Wild Looks / Wild Setup)."""
+    """Install Project Wildcard a6700 native menus (Wildcard Video / Wild Setup)."""
     steps = build_wildcard_steps(preset)
     return _run_multi_session(
         banner_title="PROJECT WILDCARD a6700 (FW v2.00) -- NATIVE RAM MENUS",
@@ -938,11 +935,9 @@ def cmd_wildcard(jiritsu_mod=None, preset: dict | None = None) -> list[tuple[str
         done_lines=[
             "PROJECT WILDCARD a6700 IS LIVE IN CAMERA RAM!",
             "You can unplug USB now. Open your camera menus:",
-            "  1. Shooting -> Shooting Mode -> Wild Shooting",
-            "     (4K Open Gate 3:2 w/ Hot-Pixel Fix & S&Q Guard | 3:2 Playback | De-Squeeze | Cine EI)",
-            "  2. Exposure/Color -> Color/Tone -> Wild Looks",
-            "     (Live switch: Stock | FL2 / FL3 | Fujifilm | Leica + Rec WB notes)",
-            "  3. Setup -> Operation Customize -> Wild Setup",
+            "  1. Shooting -> Media -> Wildcard Video",
+            "     (4K Open Gate 3:2 | Wild Looks | 3:2 Playback Fix | De-Squeeze | Cine EI)",
+            "  2. Setup -> Operation Customize -> Wild Setup",
             "     (SD Speed Bypass | Power-Off Shutter | 5GHz Wi-Fi)",
         ],
         jiritsu_mod=jiritsu_mod,

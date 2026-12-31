@@ -241,19 +241,15 @@ class MainActivity : AppCompatActivity() {
         val guide = """
             Where to find every Wildcard feature in your Sony a6700:
 
-            1. Wild Shooting
-               Shooting (Red) → Shooting Mode → Wild Shooting
+            1. Wildcard Video
+               Shooting (Red) → Media → Wildcard Video
                • 4K Open Gate (3:2) — with hot-pixel fix & S&Q auto-guard
+               • Wild Looks — live switch: Stock, FL2/FL3, Fujifilm, and Leica
                • 3:2 Playback Fix
                • De-Squeeze (1.3x)
                • Cine EI / Quick (then open Shooting → Image Quality/Rec → Log Shooting Setting)
 
-            2. Wild Looks
-               Exposure/Color (Pink) → Color/Tone → Wild Looks
-               • Live switch between Stock, FL2/FL3, Fujifilm, and Leica looks
-               • Tip: Switch back to Stock before powering off if you want factory looks saved
-
-            3. Wild Setup
+            2. Wild Setup
                Setup (Yellow) → Operation Customize → Wild Setup
                • SD Speed Bypass
                • Power-Off Shutter (then Setup → Setup Option → Anti-dust Function → Shutter When Pwr OFF)
@@ -364,7 +360,7 @@ class MainActivity : AppCompatActivity() {
                 if (wantSd) stepSpecs.add("Preset: SD Card Speed Bypass" to PAYLOAD_SD)
                 if (wantCine) stepSpecs.add("Preset: Cine EI / Quick" to PAYLOAD_CINE)
                 if (wantDesq) stepSpecs.add("Preset: 1.3x Anamorphic De-Squeeze" to PAYLOAD_DESQ)
-                stepSpecs.add("Native Wild Shooting + Wild Looks + Wild Setup Menus" to PAYLOAD_MENUS)
+                stepSpecs.add("Native Wildcard Video + Wild Setup Menus" to PAYLOAD_MENUS)
 
                 val steps = stepSpecs.map { (title, fn) -> title to loadVerifiedPayload(fn, manifest) }
                 appendLog("[PREFLIGHT] Verified ${steps.size} payload(s) offline via SHA-256 + ELF checks")
@@ -390,11 +386,9 @@ class MainActivity : AppCompatActivity() {
                 appendLog("\n==================================================")
                 appendLog("PROJECT WILDCARD a6700 IS LIVE IN CAMERA RAM!")
                 appendLog("You can unplug USB now. Open camera menus:")
-                appendLog("  1. Shooting -> Shooting Mode -> Wild Shooting")
-                appendLog("     (4K Open Gate 3:2 w/ Hot-Pixel Fix & S&Q Guard | Playback | De-Squeeze | Cine EI)")
-                appendLog("  2. Exposure/Color -> Color/Tone -> Wild Looks")
-                appendLog("     (Stock | FL2 / FL3 | Fujifilm | Leica + Rec WB notes)")
-                appendLog("  3. Setup -> Operation Customize -> Wild Setup")
+                appendLog("  1. Shooting -> Media -> Wildcard Video")
+                appendLog("     (4K Open Gate 3:2 | Wild Looks | 3:2 Playback | De-Squeeze | Cine EI)")
+                appendLog("  2. Setup -> Operation Customize -> Wild Setup")
                 appendLog("     (SD Speed Bypass | Power-Off Shutter | 5GHz Wi-Fi)")
                 appendLog("==================================================")
             } catch (e: Exception) {

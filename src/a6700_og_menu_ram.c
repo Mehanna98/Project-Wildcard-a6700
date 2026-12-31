@@ -74,12 +74,9 @@
 #define APPFW_CUSTOM_GROUP_OFF    0xDE68ULL
 #define APPFW_CUSTOM_SLOT12_OFF   0xDF98ULL
 #define APPFW_CUSTOM_STOCK_COUNT  12U
-#define APPFW_COLOR_GROUP_OFF     0x6890ULL
-#define APPFW_COLOR_SLOT7_OFF     0x6948ULL
-#define APPFW_COLOR_STOCK_COUNT   7U
-#define APPFW_SMODE_GROUP_OFF     0x4500ULL
-#define APPFW_SMODE_SLOT17_OFF    0x46A8ULL
-#define APPFW_SMODE_STOCK_COUNT   17U
+#define APPFW_MEDIA_GROUP_OFF     0x4090ULL
+#define APPFW_MEDIA_SLOT4_OFF     0x4100ULL
+#define APPFW_MEDIA_STOCK_COUNT   4U
 #define APPFW_MAP_PID_SUPPORT_VA  0x138BD888ULL
 
 #define APPFW_STOCK_DESC_293_OFF  0x4BF0090ULL
@@ -161,19 +158,16 @@
 #define RID_XAVC_S_4K  0x0200851EU
 #define RID_XAVC_SI_4K 0x020086B8U
 
-/* Virtual menu IDs & RIDs (Wild Shooting + Wild Looks + Wild Setup) */
+/* Virtual menu IDs & RIDs (Wildcard Video + Wild Setup) */
 #define WSHOOT_GROUP_ID        0x535U
 #define OG_OPT_GROUP_ID        0x536U
-#define LOOK_GROUP_ID          0x537U
 #define LOOK_OPT_GROUP_ID      0x538U
 #define WSETUP_GROUP_ID        0x539U
 
-#define OG_ITEM_ID_BASE        0x1F00U /* 0..3 = Wild Shooting, 4..6 = Wild Setup */
-#define LOOK_ITEM_ID_BASE      0x1F10U
+#define OG_ITEM_ID_BASE        0x1F00U /* 0..4 = Wildcard Video, 5..7 = Wild Setup */
 #define OG_OPT_CHOICE_BASE     0x2000U
-#define OG_LIST_VAL_KEY_BASE   0x2020U /* 0..6 = all 7 ON/OFF toggles */
+#define OG_LIST_VAL_KEY_BASE   0x2020U /* 0..7 = all 8 unified rows */
 #define LOOK_OPT_CHOICE_BASE   0x2040U
-#define LOOK_LIST_VAL_KEY_BASE 0x2060U
 
 #define OG_LIST_SCREEN_ID      0x293U
 #define OG_OPT_SCREEN_ID       0x2A7U
@@ -181,24 +175,20 @@
 
 #define WSHOOT_RID_MENU_LABEL  0x02FFFF00U
 #define OG_RID_OPT_TITLE       0x02FFFF04U
-#define LOOK_RID_MENU_LABEL    0x02FFFF08U
 #define LOOK_RID_OPT_TITLE     0x02FFFF0CU
 #define WSETUP_RID_MENU_LABEL  0x02FFFF10U
 #define OG_RID_ITEM_BASE       0x02FFFF20U
-#define LOOK_RID_ITEM_BASE     0x02FFFF30U
 #define OG_RID_OPT_CHOICE      0x02FFFF60U
 #define LOOK_RID_OPT_CHOICE    0x02FFFF70U
 #define OG_RID_VAL_BASE        0x02FFFF80U
 #define LOOK_RID_VAL_BASE      0x02FFFF90U
 #define OG_RID_HELP_BASE       0x02FFFFA0U
-#define LOOK_RID_HELP_BASE     0x02FFFFB0U
 #define LOOK_RID_OPT_HELP      0x02FFFFC0U
 #define OG_RID_EMPTY           0x02FFFFFEU
 
-#define WSHOOT_ROW_COUNT       4U
+#define WSHOOT_ROW_COUNT       5U
 #define WSETUP_ROW_COUNT       3U
 #define OG_ROW_COUNT           (WSHOOT_ROW_COUNT + WSETUP_ROW_COUNT)
-#define LOOK_ROW_COUNT         1U
 #define LOOK_PACK_COUNT        4U
 #define OG_VTABLE_SLOTS        32U
 #define OG_LIBMPR_PB_IDX       7U /* pbmpr_cmp_res @ 0x15e4e4 */
@@ -1622,7 +1612,7 @@ static u8  g_stock_item_desc[APPFW_ITEM_DESC_SIZE] __attribute__((aligned(16)));
 static u8  g_stock_opt_desc[APPFW_OPT_DESC_SIZE] __attribute__((aligned(16)));
 static u8  g_stock_opt_row[APPFW_OPT_ROW_SIZE] __attribute__((aligned(16)));
 
-/* Wild Shooting (Red #4, rows 0..3) & Wild Setup (Yellow, rows 4..6) share unified 7-row buffers */
+/* Wildcard Video (Red Media, rows 0..4) & Wild Setup (Yellow Operation Customize, rows 5..7) */
 static u8  g_wshoot_parent_desc[APPFW_DESC_SIZE + WSHOOT_ROW_COUNT * APPFW_ITEM_ENTRY_SIZE] __attribute__((aligned(16)));
 static u8  g_wsetup_parent_desc[APPFW_DESC_SIZE + WSETUP_ROW_COUNT * APPFW_ITEM_ENTRY_SIZE] __attribute__((aligned(16)));
 static u8  g_item_descs[OG_ROW_COUNT][APPFW_ITEM_DESC_SIZE] __attribute__((aligned(16)));
@@ -1632,20 +1622,13 @@ static u8  g_list_val_rows[OG_ROW_COUNT][APPFW_OPT_ROW_SIZE] __attribute__((alig
 static u8  g_opt_setting_desc[APPFW_OPT_DESC_SIZE] __attribute__((aligned(16)));
 static u8  g_opt_rows[2][APPFW_OPT_ROW_SIZE] __attribute__((aligned(16)));
 
-/* Dedicated Wild Looks menu (Exposure/Color -> Color/Tone -> Wild Looks, Slot 7) */
-static u8  g_look_parent_desc[APPFW_DESC_SIZE + LOOK_ROW_COUNT * APPFW_ITEM_ENTRY_SIZE] __attribute__((aligned(16)));
-static u8  g_look_item_descs[LOOK_ROW_COUNT][APPFW_ITEM_DESC_SIZE] __attribute__((aligned(16)));
-static u8  g_look_item_ns_descs[LOOK_ROW_COUNT][APPFW_DESC_SIZE] __attribute__((aligned(16)));
-static u8  g_look_val_descs[LOOK_ROW_COUNT][APPFW_OPT_DESC_SIZE] __attribute__((aligned(16)));
-static u8  g_look_val_rows[LOOK_ROW_COUNT][APPFW_OPT_ROW_SIZE] __attribute__((aligned(16)));
+/* 4-way Wild Looks 0x2A7 picker (opened from Row 1 inside Wildcard Video) */
 static u8  g_look_opt_desc[APPFW_OPT_DESC_SIZE] __attribute__((aligned(16)));
 static u8  g_look_opt_rows[LOOK_PACK_COUNT][APPFW_OPT_ROW_SIZE] __attribute__((aligned(16)));
 
 static struct tree_reg_entry g_tree_wshoot_parent __attribute__((aligned(16)));
 static struct tree_reg_entry g_tree_wsetup_parent __attribute__((aligned(16)));
 static struct tree_reg_entry g_tree_items[OG_ROW_COUNT] __attribute__((aligned(16)));
-static struct tree_reg_entry g_tree_look_parent __attribute__((aligned(16)));
-static struct tree_reg_entry g_tree_look_items[LOOK_ROW_COUNT] __attribute__((aligned(16)));
 
 /* Saved originals */
 static ctrl_factory_fn   g_orig_ctrl_260;
@@ -1688,13 +1671,12 @@ static void         *g_active_260_ctrl;
 static void         *g_active_260_mgr;
 static const char   *g_busy_text = "Processing...";
 static int           g_in_our_293;
-static int           g_our_2a7_kind; /* 0=none, 1=Toggle ON/OFF (0..6), 2=Look Pack 3-way */
+static int           g_our_2a7_kind; /* 0=none, 1=Toggle ON/OFF, 2=Wild Looks 4-way */
 static u32           g_og_2a7_row;
 static u32           g_og_2a7_cur_choice;
 static u32           g_ret_item;
 static int           g_ret_pending;
 static const char   *g_row_val_str[OG_ROW_COUNT];
-static const char   *g_look_val0_str;
 
 static void busy_lock(void)   { while (__atomic_exchange_n(&g_busy_spin, 1, __ATOMIC_ACQUIRE) != 0) {} }
 static void busy_unlock(void) { __atomic_store_n(&g_busy_spin, 0, __ATOMIC_RELEASE); }
@@ -1787,24 +1769,26 @@ static void og_busy_hide(void) {
 static const char *row_label_str(u32 i) {
     switch (i) {
         case 0U: return "4K Open Gate (3:2)";
-        case 1U: return "3:2 Playback Fix";
-        case 2U: return "De-Squeeze (1.3x)";
-        case 3U: return "Cine EI / Quick";
-        case 4U: return "SD Speed Bypass";
-        case 5U: return "Power-Off Shutter";
-        case 6U: return "5GHz Wi-Fi";
+        case 1U: return "Wild Looks";
+        case 2U: return "3:2 Playback Fix";
+        case 3U: return "De-Squeeze (1.3x)";
+        case 4U: return "Cine EI / Quick";
+        case 5U: return "SD Speed Bypass";
+        case 6U: return "Power-Off Shutter";
+        case 7U: return "5GHz Wi-Fi";
         default: return "";
     }
 }
 static const char *row_help_str(u32 i) {
     switch (i) {
         case 0U: return "3840x2560 (3:2) 4K 24p/25p/50p Open Gate + 3:2 playback fix (hides 30/60/100/120p).";
-        case 1U: return "Enables 24p/25p/50p/60p in-camera 3:2 playback (21-buffer 4K YC pool).";
-        case 2U: return "Hardware 1.3x anamorphic de-squeeze (2.31:1) on LCD, EVF & HDMI + AF boxes.";
-        case 3U: return "Unlocks Shooting > Image Quality/Rec > Log Shooting Setting (Cine EI / Quick + Base ISO).";
-        case 4U: return "Bypasses SD card speed-class lock for 120p and All-Intra on V60/V30 cards.";
-        case 5U: return "Unlocks Setup > Setup Option > Anti-dust Function > Shutter When Pwr OFF.";
-        case 6U: return "Unlocks worldwide 5GHz Wi-Fi channels & Band menu. Toggle Wi-Fi Connect OFF->ON once.";
+        case 1U: return "Switch live between Stock, FL2/FL3, Fujifilm, and Leica looks (RAM-only).";
+        case 2U: return "Enables 24p/25p/50p/60p in-camera 3:2 playback (21-buffer 4K YC pool).";
+        case 3U: return "Hardware 1.3x anamorphic de-squeeze (2.31:1) on LCD, EVF & HDMI + AF boxes.";
+        case 4U: return "Unlocks Shooting > Image Quality/Rec > Log Shooting Setting (Cine EI / Quick + Base ISO).";
+        case 5U: return "Bypasses SD card speed-class lock for 120p and All-Intra on V60/V30 cards.";
+        case 6U: return "Unlocks Setup > Setup Option > Anti-dust Function > Shutter When Pwr OFF.";
+        case 7U: return "Unlocks worldwide 5GHz Wi-Fi channels & Band menu. Toggle Wi-Fi Connect OFF->ON once.";
         default: return "";
     }
 }
@@ -1823,23 +1807,22 @@ static int cur_our_group(void) {
     u32 *g = menu_id_ptr(APPFW_GET_CUR_GROUP_OFF);
     if (!g) return 0;
     if (*g == WSHOOT_GROUP_ID) return 1;
-    if (*g == LOOK_GROUP_ID)   return 2;
-    if (*g == WSETUP_GROUP_ID) return 3;
+    if (*g == WSETUP_GROUP_ID) return 2;
     return 0;
 }
 static u32 grp_item_base(int grp) {
-    return (grp == 1) ? OG_ITEM_ID_BASE : ((grp == 2) ? LOOK_ITEM_ID_BASE : (OG_ITEM_ID_BASE + WSHOOT_ROW_COUNT));
+    return (grp == 1) ? OG_ITEM_ID_BASE : (OG_ITEM_ID_BASE + WSHOOT_ROW_COUNT);
 }
 static u32 grp_row_count(int grp) {
-    return (grp == 1) ? WSHOOT_ROW_COUNT : ((grp == 2) ? LOOK_ROW_COUNT : WSETUP_ROW_COUNT);
+    return (grp == 1) ? WSHOOT_ROW_COUNT : WSETUP_ROW_COUNT;
 }
 static int og_row_is_on(u32 row) {
     if (row == 0U) return g_og_on;
-    if (row == 1U) return g_pb_on;
-    if (row == 2U) return (__atomic_load_n(&g_desq_on, __ATOMIC_ACQUIRE) > 0) ? 1 : 0;
-    if (row == 3U) return g_cine_on;
-    if (row == 4U) return g_sd_on;
-    if (row == 5U) return g_shutter_on;
+    if (row == 2U) return g_pb_on;
+    if (row == 3U) return (__atomic_load_n(&g_desq_on, __ATOMIC_ACQUIRE) > 0) ? 1 : 0;
+    if (row == 4U) return g_cine_on;
+    if (row == 5U) return g_sd_on;
+    if (row == 6U) return g_shutter_on;
     return g_wifi5g_on;
 }
 static void update_row_val_strings(void) {
@@ -1854,20 +1837,20 @@ static void update_row_val_strings(void) {
     } else {
         g_row_val_str[0] = "OFF";
     }
-    g_row_val_str[1] = g_pb_on ? "ON" : "OFF";
-    int dq = __atomic_load_n(&g_desq_on, __ATOMIC_ACQUIRE);
-    if (!g_apply_desq || dq < 0) g_row_val_str[2] = g_busy ? "Busy..." : "N/A";
-    else                         g_row_val_str[2] = g_busy ? "Busy..." : (dq ? "ON" : "OFF");
-    g_row_val_str[3] = g_cine_on ? "ON" : "OFF";
-    g_row_val_str[4] = g_sd_on ? "ON" : "OFF";
-    g_row_val_str[5] = g_shutter_on ? "ON" : "OFF";
-    g_row_val_str[6] = g_wifi5g_avail ? (g_wifi5g_on ? "ON" : "OFF") : "N/A";
     int lp = __atomic_load_n(&g_look_pack, __ATOMIC_ACQUIRE);
     if (!g_apply_look_pack || lp < 0 || lp >= (int)LOOK_PACK_COUNT) {
-        g_look_val0_str = g_busy ? "Busy..." : "N/A";
+        g_row_val_str[1] = g_busy ? "Busy..." : "N/A";
     } else {
-        g_look_val0_str = g_busy ? "Busy..." : look_str_or(lp, LOOK_RID_VAL_BASE, "N/A");
+        g_row_val_str[1] = g_busy ? "Busy..." : look_str_or(lp, LOOK_RID_VAL_BASE, "N/A");
     }
+    g_row_val_str[2] = g_pb_on ? "ON" : "OFF";
+    int dq = __atomic_load_n(&g_desq_on, __ATOMIC_ACQUIRE);
+    if (!g_apply_desq || dq < 0) g_row_val_str[3] = g_busy ? "Busy..." : "N/A";
+    else                         g_row_val_str[3] = g_busy ? "Busy..." : (dq ? "ON" : "OFF");
+    g_row_val_str[4] = g_cine_on ? "ON" : "OFF";
+    g_row_val_str[5] = g_sd_on ? "ON" : "OFF";
+    g_row_val_str[6] = g_shutter_on ? "ON" : "OFF";
+    g_row_val_str[7] = g_wifi5g_avail ? (g_wifi5g_on ? "ON" : "OFF") : "N/A";
 }
 
 /* Detached worker: runs Open Gate toggle, Creative Look Pack switch, or De-Squeeze toggle */
@@ -1899,23 +1882,23 @@ static void *og_toggle_worker(void *arg) {
             if (g_set_ipiif_force) (void)g_set_ipiif_force(0);
         }
         g_row_val_str[0] = ok ? (r->value ? "ON" : "OFF") : "ERR";
-        if (ok) g_row_val_str[1] = r->value ? "ON" : "OFF";
+        if (ok) g_row_val_str[2] = r->value ? "ON" : "OFF";
     } else if (r->kind == 1U && g_apply_look_pack) {
         int ok = g_apply_look_pack(r->value);
         if (ok) {
             __atomic_store_n(&g_look_pack, r->value, __ATOMIC_RELEASE);
-            g_look_val0_str = look_str_or(r->value, LOOK_RID_VAL_BASE, "OK");
+            g_row_val_str[1] = look_str_or(r->value, LOOK_RID_VAL_BASE, "OK");
         } else {
-            g_look_val0_str = "ERR";
+            g_row_val_str[1] = "ERR";
         }
     } else if (r->kind == 2U && g_apply_desq) {
         int ok = g_apply_desq(r->value);
         if (ok) {
             __atomic_store_n(&g_desq_on, r->value, __ATOMIC_RELEASE);
             reload_display_only();
-            g_row_val_str[2] = r->value ? "ON" : "OFF";
+            g_row_val_str[3] = r->value ? "ON" : "OFF";
         } else {
-            g_row_val_str[2] = "ERR";
+            g_row_val_str[3] = "ERR";
         }
     }
     if (g_usleep) g_usleep(120000U); /* allow 0x260 open to settle before closing cleanly */
@@ -1968,44 +1951,44 @@ static void *og_sq_watcher(void *arg) {
 }
 
 static void dispatch_og_toggle(u32 row, int enable) {
-    if (row == 1U) {
+    if (row == 2U) {
         if (__atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQ_REL) != 0) return;
         int ok = pb_run_toggle_atomic(enable);
         if (ok) __atomic_store_n(&g_pb_on, enable, __ATOMIC_RELEASE);
-        g_row_val_str[1] = ok ? (enable ? "ON" : "OFF") : "ERR";
+        g_row_val_str[2] = ok ? (enable ? "ON" : "OFF") : "ERR";
         __atomic_store_n(&g_busy, 0, __ATOMIC_RELEASE);
         return;
     }
-    if (row == 2U) {
+    if (row == 3U) {
         if (!g_apply_desq) return;
         if (__atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQ_REL) != 0) return;
-        g_row_val_str[2] = enable ? "ON..." : "OFF...";
-        launch_bg_worker(2U, enable, enable ? "Enabling De-Squeeze..." : "Disabling De-Squeeze...", OG_ITEM_ID_BASE + 2U);
-        return;
-    }
-    if (row == 3U) {
-        int ok = cine_run_toggle_atomic(enable);
-        if (ok) __atomic_store_n(&g_cine_on, enable, __ATOMIC_RELEASE);
-        g_row_val_str[3] = ok ? (enable ? "ON" : "OFF") : "ERR";
+        g_row_val_str[3] = enable ? "ON..." : "OFF...";
+        launch_bg_worker(2U, enable, enable ? "Enabling De-Squeeze..." : "Disabling De-Squeeze...", OG_ITEM_ID_BASE + 3U);
         return;
     }
     if (row == 4U) {
-        int ok = sd_run_toggle_atomic(enable);
-        if (ok) __atomic_store_n(&g_sd_on, enable, __ATOMIC_RELEASE);
+        int ok = cine_run_toggle_atomic(enable);
+        if (ok) __atomic_store_n(&g_cine_on, enable, __ATOMIC_RELEASE);
         g_row_val_str[4] = ok ? (enable ? "ON" : "OFF") : "ERR";
         return;
     }
     if (row == 5U) {
-        int ok = shutter_run_toggle_atomic(enable);
-        if (ok) __atomic_store_n(&g_shutter_on, enable, __ATOMIC_RELEASE);
+        int ok = sd_run_toggle_atomic(enable);
+        if (ok) __atomic_store_n(&g_sd_on, enable, __ATOMIC_RELEASE);
         g_row_val_str[5] = ok ? (enable ? "ON" : "OFF") : "ERR";
         return;
     }
     if (row == 6U) {
+        int ok = shutter_run_toggle_atomic(enable);
+        if (ok) __atomic_store_n(&g_shutter_on, enable, __ATOMIC_RELEASE);
+        g_row_val_str[6] = ok ? (enable ? "ON" : "OFF") : "ERR";
+        return;
+    }
+    if (row == 7U) {
         if (!g_wifi5g_avail) return;
         int ok = wifi5g_run_toggle_atomic(enable);
         if (ok) __atomic_store_n(&g_wifi5g_on, enable, __ATOMIC_RELEASE);
-        g_row_val_str[6] = ok ? (enable ? "ON" : "OFF") : "ERR";
+        g_row_val_str[7] = ok ? (enable ? "ON" : "OFF") : "ERR";
         return;
     }
     if (enable && og_is_sq_or_tl()) {
@@ -2028,26 +2011,21 @@ static void dispatch_og_toggle(u32 row, int enable) {
 static void dispatch_look_pack(int pack) {
     if (!g_apply_look_pack || pack < 0 || pack >= (int)LOOK_PACK_COUNT) return;
     if (__atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQ_REL) != 0) return;
-    g_look_val0_str = "Busy...";
-    launch_bg_worker(1U, pack, "Applying Look Pack...", LOOK_ITEM_ID_BASE);
+    g_row_val_str[1] = "Busy...";
+    launch_bg_worker(1U, pack, "Applying Look Pack...", OG_ITEM_ID_BASE + 1U);
 }
 
 /* ---- Accessor vtable hooks (for right-aligned values + 0x2A7 pickers) ---- */
 static int is_og_val_group(u32 gid) {
     int grp = cur_our_group();
-    if (!g_in_our_293 || (grp != 1 && grp != 3)) return 0;
+    if (!g_in_our_293 || !grp) return 0;
     u32 base = grp_item_base(grp);
     return gid >= base && gid < base + grp_row_count(grp);
-}
-static int is_look_val_group(u32 gid) {
-    return g_in_our_293 && cur_our_group() == 2 &&
-           gid >= LOOK_ITEM_ID_BASE && gid < LOOK_ITEM_ID_BASE + LOOK_ROW_COUNT;
 }
 static void *acc_grp_desc_hook(void *self, u32 gid) {
     if (gid == OG_OPT_GROUP_ID)   return g_opt_setting_desc;
     if (gid == LOOK_OPT_GROUP_ID) return g_look_opt_desc;
     if (is_og_val_group(gid))     return g_list_val_descs[gid - OG_ITEM_ID_BASE];
-    if (is_look_val_group(gid))   return g_look_val_descs[gid - LOOK_ITEM_ID_BASE];
     return g_orig_acc_grp_desc(self, gid);
 }
 static void *acc_row_desc_hook(void *self, u32 key) {
@@ -2057,15 +2035,12 @@ static void *acc_row_desc_hook(void *self, u32 key) {
         return g_list_val_rows[key - OG_LIST_VAL_KEY_BASE];
     if (key >= LOOK_OPT_CHOICE_BASE && key < LOOK_OPT_CHOICE_BASE + LOOK_PACK_COUNT)
         return g_look_opt_rows[key - LOOK_OPT_CHOICE_BASE];
-    if (key >= LOOK_LIST_VAL_KEY_BASE && key < LOOK_LIST_VAL_KEY_BASE + LOOK_ROW_COUNT)
-        return g_look_val_rows[key - LOOK_LIST_VAL_KEY_BASE];
     return g_orig_acc_row_desc(self, key);
 }
 static int is_our_virtual_key(u32 key) {
     return (key >= OG_OPT_CHOICE_BASE && key < OG_OPT_CHOICE_BASE + 2U) ||
            (key >= OG_LIST_VAL_KEY_BASE && key < OG_LIST_VAL_KEY_BASE + OG_ROW_COUNT) ||
-           (key >= LOOK_OPT_CHOICE_BASE && key < LOOK_OPT_CHOICE_BASE + LOOK_PACK_COUNT) ||
-           (key >= LOOK_LIST_VAL_KEY_BASE && key < LOOK_LIST_VAL_KEY_BASE + LOOK_ROW_COUNT);
+           (key >= LOOK_OPT_CHOICE_BASE && key < LOOK_OPT_CHOICE_BASE + LOOK_PACK_COUNT);
 }
 static int is_og_blocked_fps_key(u32 key) {
     if (!__atomic_load_n(&g_og_on, __ATOMIC_ACQUIRE)) return 0;
@@ -2093,7 +2068,7 @@ static u32 acc_row_en_hook(void *self, u32 key) {
 }
 static u32 acc_get_val_hook(void *self, u32 gid) {
     if (gid == OG_OPT_GROUP_ID || gid == LOOK_OPT_GROUP_ID) return g_og_2a7_cur_choice;
-    if (is_og_val_group(gid) || is_look_val_group(gid)) return 0U;
+    if (is_og_val_group(gid)) return 0U;
     return g_orig_acc_get_val(self, gid);
 }
 static u32 acc_item_grp_hook(void *self, u32 key) {
@@ -2101,8 +2076,6 @@ static u32 acc_item_grp_hook(void *self, u32 key) {
     if (key >= OG_LIST_VAL_KEY_BASE && key < OG_LIST_VAL_KEY_BASE + OG_ROW_COUNT)
         return OG_ITEM_ID_BASE + (key - OG_LIST_VAL_KEY_BASE);
     if (key >= LOOK_OPT_CHOICE_BASE && key < LOOK_OPT_CHOICE_BASE + LOOK_PACK_COUNT) return LOOK_OPT_GROUP_ID;
-    if (key >= LOOK_LIST_VAL_KEY_BASE && key < LOOK_LIST_VAL_KEY_BASE + LOOK_ROW_COUNT)
-        return LOOK_ITEM_ID_BASE + (key - LOOK_LIST_VAL_KEY_BASE);
     return g_orig_acc_item_grp(self, key);
 }
 static void *acc_row_struct_hook(void *self, u32 key) {
@@ -2112,20 +2085,17 @@ static void *acc_row_struct_hook(void *self, u32 key) {
         return g_list_val_rows[key - OG_LIST_VAL_KEY_BASE];
     if (key >= LOOK_OPT_CHOICE_BASE && key < LOOK_OPT_CHOICE_BASE + LOOK_PACK_COUNT)
         return g_look_opt_rows[key - LOOK_OPT_CHOICE_BASE];
-    if (key >= LOOK_LIST_VAL_KEY_BASE && key < LOOK_LIST_VAL_KEY_BASE + LOOK_ROW_COUNT)
-        return g_look_val_rows[key - LOOK_LIST_VAL_KEY_BASE];
     return g_orig_acc_row_struct(self, key);
 }
 static void *acc_grp_struct_hook(void *self, u32 gid) {
-    if (gid == OG_OPT_GROUP_ID || gid == LOOK_OPT_GROUP_ID ||
-        is_og_val_group(gid) || is_look_val_group(gid)) return 0;
+    if (gid == OG_OPT_GROUP_ID || gid == LOOK_OPT_GROUP_ID || is_og_val_group(gid)) return 0;
     return g_orig_acc_grp_struct(self, gid);
 }
 
 /* ---- TextSprite::setString(uint32_t rid) hook ---------------------------- *
- * All Wild Looks labels/values/helps/pickers & native Creative Look RIDs are *
+ * All Wild Looks picker choices/helps & native Creative Look RIDs are        *
  * resolved dynamically from a6700_looks_pack_ram.so via a6700_get_look_str() *
- * (0=Stock, 1=FX2 FL2/3, 2=Fujifilm 8-Sim, 3=Leica 8-Sim; NT & SE stock!).   */
+ * (0=Stock, 1=FL2/FL3, 2=Fujifilm, 3=Leica; NT & SE remain Sony stock!).     */
 static void og_set_string_rid_hook(void *sprite, u32 rid) {
     if (g_orig_set_cstr) {
         if (rid == OG_BUSY_MSG_RID) {
@@ -2137,27 +2107,17 @@ static void og_set_string_rid_hook(void *sprite, u32 rid) {
         }
         int lp = __atomic_load_n(&g_look_pack, __ATOMIC_ACQUIRE);
         if (rid >= WSHOOT_RID_MENU_LABEL) {
-            if (rid == WSHOOT_RID_MENU_LABEL) { g_orig_set_cstr(sprite, "Wild Shooting"); return; }
-            if (rid == LOOK_RID_MENU_LABEL)   { g_orig_set_cstr(sprite, "Wild Looks"); return; }
+            if (rid == WSHOOT_RID_MENU_LABEL) { g_orig_set_cstr(sprite, "Wildcard Video"); return; }
             if (rid == WSETUP_RID_MENU_LABEL) { g_orig_set_cstr(sprite, "Wild Setup"); return; }
             if (rid == OG_RID_OPT_TITLE)      { g_orig_set_cstr(sprite, row_label_str(g_og_2a7_row < OG_ROW_COUNT ? g_og_2a7_row : 0U)); return; }
-            if (rid == LOOK_RID_OPT_TITLE)    { g_orig_set_cstr(sprite, "Creative Look Pack"); return; }
+            if (rid == LOOK_RID_OPT_TITLE)    { g_orig_set_cstr(sprite, "Wild Looks"); return; }
             if (rid == OG_RID_EMPTY)          { g_orig_set_cstr(sprite, ""); return; }
             if (rid >= OG_RID_ITEM_BASE && rid < OG_RID_ITEM_BASE + OG_ROW_COUNT) {
                 g_orig_set_cstr(sprite, row_label_str(rid - OG_RID_ITEM_BASE)); return;
             }
-            if (rid >= LOOK_RID_ITEM_BASE && rid < LOOK_RID_ITEM_BASE + LOOK_ROW_COUNT) {
-                g_orig_set_cstr(sprite, look_str_or(lp, rid, (rid == LOOK_RID_ITEM_BASE) ? "Creative Look Pack" : "")); return;
-            }
             if (rid >= OG_RID_VAL_BASE && rid < OG_RID_VAL_BASE + OG_ROW_COUNT) {
                 u32 r = rid - OG_RID_VAL_BASE;
                 g_orig_set_cstr(sprite, g_row_val_str[r] ? g_row_val_str[r] : ""); return;
-            }
-            if (rid == LOOK_RID_VAL_BASE) {
-                g_orig_set_cstr(sprite, g_look_val0_str ? g_look_val0_str : ""); return;
-            }
-            if (rid > LOOK_RID_VAL_BASE && rid < LOOK_RID_VAL_BASE + LOOK_ROW_COUNT) {
-                g_orig_set_cstr(sprite, look_str_or(lp, rid, "")); return;
             }
             if (rid >= OG_RID_OPT_CHOICE && rid < OG_RID_OPT_CHOICE + 2U) {
                 g_orig_set_cstr(sprite, (rid == OG_RID_OPT_CHOICE) ? "ON" : "OFF"); return;
@@ -2167,9 +2127,6 @@ static void og_set_string_rid_hook(void *sprite, u32 rid) {
             }
             if (rid >= OG_RID_HELP_BASE && rid < OG_RID_HELP_BASE + OG_ROW_COUNT) {
                 g_orig_set_cstr(sprite, row_help_str(rid - OG_RID_HELP_BASE)); return;
-            }
-            if (rid >= LOOK_RID_HELP_BASE && rid < LOOK_RID_HELP_BASE + LOOK_ROW_COUNT) {
-                g_orig_set_cstr(sprite, look_str_or(lp, rid, "")); return;
             }
             if (rid >= LOOK_RID_OPT_HELP && rid < LOOK_RID_OPT_HELP + LOOK_PACK_COUNT) {
                 g_orig_set_cstr(sprite, look_str_or(lp, rid, "")); return;
@@ -2238,14 +2195,14 @@ static void *og_ctrl_293_hook(void *buf, void *a1, void *a2, void *a3, u32 a4) {
         g_our_2a7_kind = 0;
         if (!__atomic_load_n(&g_busy, __ATOMIC_ACQUIRE)) {
             if (!g_apply_look_pack || !g_get_look_str) resolve_looks_syms();
-            if (grp == 2 && g_get_look_pack) {
-                int lp = g_get_look_pack();
-                if (lp >= 0 && lp < (int)LOOK_PACK_COUNT)
-                    __atomic_store_n(&g_look_pack, lp, __ATOMIC_RELEASE);
-            }
             if (grp == 1) {
                 int live_og = og_probe_live_on();
                 if (live_og >= 0) __atomic_store_n(&g_og_on, live_og, __ATOMIC_RELEASE);
+                if (g_get_look_pack) {
+                    int lp = g_get_look_pack();
+                    if (lp >= 0 && lp < (int)LOOK_PACK_COUNT)
+                        __atomic_store_n(&g_look_pack, lp, __ATOMIC_RELEASE);
+                }
                 int live_pb = pb_probe_live_on();
                 if (live_pb >= 0) __atomic_store_n(&g_pb_on, live_pb, __ATOMIC_RELEASE);
                 if (og_fps_is_supported()) __atomic_store_n(&g_og_fps_warn, 0, __ATOMIC_RELEASE);
@@ -2255,7 +2212,7 @@ static void *og_ctrl_293_hook(void *buf, void *a1, void *a2, void *a3, u32 a4) {
                 }
                 __atomic_store_n(&g_cine_on, cine_probe_live_on(), __ATOMIC_RELEASE);
             }
-            if (grp == 3) {
+            if (grp == 2) {
                 __atomic_store_n(&g_sd_on, sd_probe_live_on(), __ATOMIC_RELEASE);
                 __atomic_store_n(&g_shutter_on, shutter_probe_live_on(), __ATOMIC_RELEASE);
                 __atomic_store_n(&g_wifi5g_on, wifi5g_probe_live_on(), __ATOMIC_RELEASE);
@@ -2313,11 +2270,27 @@ static u32 og_btn_confirm_hook(void *ctrl, void *ev) {
         if (__atomic_load_n(&g_busy, __ATOMIC_ACQUIRE)) return 1U;
         const u32 *foc = ((get_id_ptr_fn)(g_appfw_base + APPFW_293_GET_FOCUSED_OFF))();
         u32 id = foc ? *foc : 0U;
-        if ((grp == 1 || grp == 3) &&
-            id >= grp_item_base(grp) && id < grp_item_base(grp) + grp_row_count(grp)) {
+        if (id >= grp_item_base(grp) && id < grp_item_base(grp) + grp_row_count(grp)) {
             u32 row = id - OG_ITEM_ID_BASE;
-            if (row == 2U && !g_apply_desq) return 1U;
-            if (row == 6U && !g_wifi5g_avail) return 1U;
+            if (row == 1U) {
+                if (!g_apply_look_pack) return 1U;
+                int cur_lp = __atomic_load_n(&g_look_pack, __ATOMIC_ACQUIRE);
+                g_og_2a7_cur_choice = (cur_lp >= 0 && cur_lp < (int)LOOK_PACK_COUNT) ? (u32)cur_lp : 0U;
+                g_our_2a7_kind = 2;
+                g_ret_item = id;
+                g_ret_pending = 1;
+                u32 *row_p  = menu_id_ptr(APPFW_GET_SEL_ROW_OFF);
+                u32 *item_p = menu_id_ptr(APPFW_GET_CUR_ITEM_OFF);
+                if (row_p)  *row_p  = id;
+                if (item_p) *item_p = LOOK_OPT_GROUP_ID;
+                u32 a[4] = { OG_OPT_SCREEN_ID, 0U, 0U, 0U };
+                u32 b[4] = { OG_GENERIC_SKIP,  0U, 0U, 0U };
+                u32 c[4] = { OG_GENERIC_SKIP,  0U, 0U, 0U };
+                ((generic_open_fn)(g_appfw_base + APPFW_293_GENERIC_OPEN_OFF))(ctrl, a, b, c);
+                return 1U;
+            }
+            if (row == 3U && !g_apply_desq) return 1U;
+            if (row == 7U && !g_wifi5g_avail) return 1U;
             g_og_2a7_row = row;
             g_og_2a7_cur_choice = og_row_is_on(row) ? 0U : 1U;
             g_our_2a7_kind = 1;
@@ -2327,23 +2300,6 @@ static u32 og_btn_confirm_hook(void *ctrl, void *ev) {
             u32 *item_p = menu_id_ptr(APPFW_GET_CUR_ITEM_OFF);
             if (row_p)  *row_p  = id;
             if (item_p) *item_p = OG_OPT_GROUP_ID;
-            u32 a[4] = { OG_OPT_SCREEN_ID, 0U, 0U, 0U };
-            u32 b[4] = { OG_GENERIC_SKIP,  0U, 0U, 0U };
-            u32 c[4] = { OG_GENERIC_SKIP,  0U, 0U, 0U };
-            ((generic_open_fn)(g_appfw_base + APPFW_293_GENERIC_OPEN_OFF))(ctrl, a, b, c);
-            return 1U;
-        }
-        if (grp == 2 && id >= LOOK_ITEM_ID_BASE && id < LOOK_ITEM_ID_BASE + LOOK_ROW_COUNT) {
-            if (id != LOOK_ITEM_ID_BASE || !g_apply_look_pack) return 1U;
-            int cur_lp = __atomic_load_n(&g_look_pack, __ATOMIC_ACQUIRE);
-            g_og_2a7_cur_choice = (cur_lp >= 0 && cur_lp < (int)LOOK_PACK_COUNT) ? (u32)cur_lp : 0U;
-            g_our_2a7_kind = 2;
-            g_ret_item = LOOK_ITEM_ID_BASE;
-            g_ret_pending = 1;
-            u32 *row_p  = menu_id_ptr(APPFW_GET_SEL_ROW_OFF);
-            u32 *item_p = menu_id_ptr(APPFW_GET_CUR_ITEM_OFF);
-            if (row_p)  *row_p  = LOOK_ITEM_ID_BASE;
-            if (item_p) *item_p = LOOK_OPT_GROUP_ID;
             u32 a[4] = { OG_OPT_SCREEN_ID, 0U, 0U, 0U };
             u32 b[4] = { OG_GENERIC_SKIP,  0U, 0U, 0U };
             u32 c[4] = { OG_GENERIC_SKIP,  0U, 0U, 0U };
@@ -2378,7 +2334,7 @@ static u32 og_2a7_confirm_hook(void *ctrl, void *ev) {
             }
             g_our_2a7_kind = 0;
             u32 *item_p = menu_id_ptr(APPFW_GET_CUR_ITEM_OFF);
-            if (item_p) *item_p = LOOK_ITEM_ID_BASE;
+            if (item_p) *item_p = OG_ITEM_ID_BASE + 1U;
             ((ctrl_2a7_close_fn)(g_appfw_base + APPFW_2A7_CLOSE_OFF))(ctrl);
             return 1U;
         }
@@ -2491,7 +2447,7 @@ static int install_og_menu_ui(void) {
     mem_cpy(g_accessor_vt,     (const void *)got_acc,  sizeof(g_accessor_vt));
 
     /* Verify Setup -> Operation Customize (row_count==12, slot12 empty)
-     * AND Exposure/Color -> Color/Tone (row_count==7, slot7 empty) */
+     * AND Shooting -> Media (row_count==4, slot4 empty) */
     u32 *row_cnt = (u32 *)(g_menu_table + APPFW_CUSTOM_GROUP_OFF + 8ULL);
     struct menu_row_entry *slot12 = (struct menu_row_entry *)(g_menu_table + APPFW_CUSTOM_SLOT12_OFF);
     if (*row_cnt != APPFW_CUSTOM_STOCK_COUNT ||
@@ -2499,18 +2455,11 @@ static int install_og_menu_ui(void) {
         out_s("RESULT=ABORT_MISMATCH reason=custom_group_slot12_occupied\n");
         return 0;
     }
-    u32 *color_cnt = (u32 *)(g_menu_table + APPFW_COLOR_GROUP_OFF + 8ULL);
-    struct menu_row_entry *slot7 = (struct menu_row_entry *)(g_menu_table + APPFW_COLOR_SLOT7_OFF);
-    if (*color_cnt != APPFW_COLOR_STOCK_COUNT ||
-        slot7->group_id != 0ULL || slot7->setting_desc != 0ULL || slot7->non_setting_desc != 0ULL) {
-        out_s("RESULT=ABORT_MISMATCH reason=color_group_slot7_occupied\n");
-        return 0;
-    }
-    u32 *smode_cnt = (u32 *)(g_menu_table + APPFW_SMODE_GROUP_OFF + 8ULL);
-    struct menu_row_entry *slot17_sm = (struct menu_row_entry *)(g_menu_table + APPFW_SMODE_SLOT17_OFF);
-    if (*smode_cnt != APPFW_SMODE_STOCK_COUNT ||
-        slot17_sm->group_id != 0ULL || slot17_sm->setting_desc != 0ULL || slot17_sm->non_setting_desc != 0ULL) {
-        out_s("RESULT=ABORT_MISMATCH reason=smode_group_slot17_occupied\n");
+    u32 *media_cnt = (u32 *)(g_menu_table + APPFW_MEDIA_GROUP_OFF + 8ULL);
+    struct menu_row_entry *slot4_media = (struct menu_row_entry *)(g_menu_table + APPFW_MEDIA_SLOT4_OFF);
+    if (*media_cnt != APPFW_MEDIA_STOCK_COUNT ||
+        slot4_media->group_id != 0ULL || slot4_media->setting_desc != 0ULL || slot4_media->non_setting_desc != 0ULL) {
+        out_s("RESULT=ABORT_MISMATCH reason=media_group_slot4_occupied\n");
         return 0;
     }
 
@@ -2526,8 +2475,8 @@ static int install_og_menu_ui(void) {
     g_look_pack = g_get_look_pack ? g_get_look_pack() : -1;
     g_desq_on   = g_get_desq_on   ? g_get_desq_on()   : -1;
 
-    /* Build Menu 1 ("Wild Shooting" in Red #4 Shooting Mode, rows 0..3)
-     * & Menu 3 ("Wild Setup" in Yellow Operation Customize, rows 4..6) */
+    /* Build Menu 1 ("Wildcard Video" in Red Media, rows 0..4)
+     * & Menu 2 ("Wild Setup" in Yellow Operation Customize, rows 5..7) */
     init_parent_desc(g_wshoot_parent_desc, WSHOOT_RID_MENU_LABEL, WSHOOT_ROW_COUNT);
     init_parent_desc(g_wsetup_parent_desc, WSETUP_RID_MENU_LABEL, WSETUP_ROW_COUNT);
     update_row_val_strings();
@@ -2537,14 +2486,6 @@ static int install_og_menu_ui(void) {
         init_list_row(g_list_val_descs[i], g_list_val_rows[i], g_item_descs[i], g_item_ns_descs[i],
                       pdesc, pslot, OG_ITEM_ID_BASE + i, OG_LIST_VAL_KEY_BASE + i,
                       OG_RID_ITEM_BASE + i, OG_RID_VAL_BASE + i, OG_RID_HELP_BASE + i);
-    }
-
-    /* Build Menu 2 ("Wild Looks" in Pink Color/Tone, rows 0..5) */
-    init_parent_desc(g_look_parent_desc, LOOK_RID_MENU_LABEL, LOOK_ROW_COUNT);
-    for (u32 i = 0; i < LOOK_ROW_COUNT; i++) {
-        init_list_row(g_look_val_descs[i], g_look_val_rows[i], g_look_item_descs[i], g_look_item_ns_descs[i],
-                      g_look_parent_desc, i, LOOK_ITEM_ID_BASE + i, LOOK_LIST_VAL_KEY_BASE + i,
-                      LOOK_RID_ITEM_BASE + i, LOOK_RID_VAL_BASE + i, LOOK_RID_HELP_BASE + i);
     }
 
     /* Build 0x2A7 On/Off picker descriptor (2 choices: ON, OFF) */
@@ -2625,18 +2566,12 @@ static int install_og_menu_ui(void) {
     *(u64 *)(e293 + 0ULL) = (u64)og_view_293_hook;
     *(u64 *)(e293 + 8ULL) = (u64)og_ctrl_293_hook;
 
-    /* Populate Slot 17 (Red #4 Shooting Mode -> Wild Shooting),
-     * Slot 7 (Pink Color/Tone -> Wild Looks),
+    /* Populate Slot 4 (Red Media -> Wildcard Video)
      * & Slot 12 (Yellow Operation Customize -> Wild Setup) */
-    slot17_sm->group_id = WSHOOT_GROUP_ID;
-    slot17_sm->setting_desc = 0ULL;
-    slot17_sm->non_setting_desc = (u64)g_wshoot_parent_desc;
-    *smode_cnt = APPFW_SMODE_STOCK_COUNT + 1U;
-
-    slot7->group_id = LOOK_GROUP_ID;
-    slot7->setting_desc = 0ULL;
-    slot7->non_setting_desc = (u64)g_look_parent_desc;
-    *color_cnt = APPFW_COLOR_STOCK_COUNT + 1U;
+    slot4_media->group_id = WSHOOT_GROUP_ID;
+    slot4_media->setting_desc = 0ULL;
+    slot4_media->non_setting_desc = (u64)g_wshoot_parent_desc;
+    *media_cnt = APPFW_MEDIA_STOCK_COUNT + 1U;
 
     slot12->group_id = WSETUP_GROUP_ID;
     slot12->setting_desc = 0ULL;
@@ -2659,7 +2594,7 @@ static int install_og_menu_ui(void) {
         return 0;
     }
 
-    /* Register Wild Shooting (0x535), Wild Looks (0x537), & Wild Setup (0x539) in non-setting tree */
+    /* Register Wildcard Video (0x535) & Wild Setup (0x539) in non-setting tree */
     tree_insert_fn tree_ins = (tree_insert_fn)(g_appfw_base + APPFW_TREE_INSERT_OFF);
     g_tree_wshoot_parent.group_id = WSHOOT_GROUP_ID;
     g_tree_wshoot_parent.desc_ptr = (u64)g_wshoot_parent_desc;
@@ -2671,14 +2606,6 @@ static int install_og_menu_ui(void) {
         g_tree_items[i].group_id = OG_ITEM_ID_BASE + i;
         g_tree_items[i].desc_ptr = (u64)g_item_ns_descs[i];
         tree_ins((void *)got_tree, &g_tree_items[i], &g_tree_items[i] + 1);
-    }
-    g_tree_look_parent.group_id = LOOK_GROUP_ID;
-    g_tree_look_parent.desc_ptr = (u64)g_look_parent_desc;
-    tree_ins((void *)got_tree, &g_tree_look_parent, &g_tree_look_parent + 1);
-    for (u32 i = 0; i < LOOK_ROW_COUNT; i++) {
-        g_tree_look_items[i].group_id = LOOK_ITEM_ID_BASE + i;
-        g_tree_look_items[i].desc_ptr = (u64)g_look_item_ns_descs[i];
-        tree_ins((void *)got_tree, &g_tree_look_items[i], &g_tree_look_items[i] + 1);
     }
 
     /* Publish cloned page table GOT, then cloned menu table GOT LAST! */
@@ -2885,7 +2812,7 @@ __attribute__((visibility("default"))) void _init(void) {
         if (g_pthread_create(&tid, 0, og_sq_watcher, 0) == 0 && g_pthread_detach)
             g_pthread_detach(tid);
     }
-    out_s("MENU_INSTALLED=1 path1=Shooting/ShootingMode/WildShooting path2=ExposureColor/ColorTone/WildLooks path3=Setup/OperationCustomize/WildSetup og=");
+    out_s("MENU_INSTALLED=1 path1=Shooting/Media/WildcardVideo path2=Setup/OperationCustomize/WildSetup og=");
     out_s(g_og_on ? "ON" : "OFF");
     out_s(" pb32="); out_s(g_pb_on ? "ON" : "OFF");
     out_s(" desq="); out_s(g_desq_on > 0 ? "ON" : (g_desq_on == 0 ? "OFF" : "NA"));
