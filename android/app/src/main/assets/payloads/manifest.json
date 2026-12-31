@@ -71,26 +71,26 @@
     {
       "name": "a6700_og_ram",
       "file": "a6700_og_ram.so",
-      "size": 49576,
-      "sha256": "3b27a24e29c98b460798360f29d6964d6c510abfc89de1f93ff0613ff216d605"
+      "size": 51208,
+      "sha256": "f7ce596fa05de692a1b888313fd8493f6bce358032c3db7f65117c726559a528"
     },
     {
       "name": "a6700_og_off_ram",
       "file": "a6700_og_off_ram.so",
-      "size": 46560,
-      "sha256": "5d2fa23157505e29ee346cb24616329f33969c1ed2b77c96c33fac040b65d4b6"
+      "size": 48296,
+      "sha256": "c544822116c288faadbf75b95111c5a8995b3bbc48803b48d4a0c8d30f949e31"
     },
     {
       "name": "a6700_looks_pack_ram",
       "file": "a6700_looks_pack_ram.so",
-      "size": 52216,
-      "sha256": "ab21922d983d22060633c5d30d6970502e98a667d6283044412d4561198edaae"
+      "size": 52960,
+      "sha256": "4ad4c0d1e84e5b45d1e8d9b54efc1960543f4252f1e09d01653a1757546a636f"
     },
     {
       "name": "a6700_og_menu_ram",
       "file": "a6700_og_menu_ram.so",
-      "size": 64160,
-      "sha256": "11b86ca5b8a789ac22517ee9af55e437cef5cfd11d0a84776df0513a4416534a"
+      "size": 65040,
+      "sha256": "6c2c2d9f0882143a621e3dac7fbfbb7e70d3be45285496668fe1706c371e1813"
     },
     {
       "name": "a6700_sd_bypass_ram",
@@ -113,14 +113,14 @@
     {
       "name": "a6700_desq_ram",
       "file": "a6700_desq_ram.so",
-      "size": 18872,
-      "sha256": "ed181f80fe5f2fb99ee954f2f6891872d5832cf1807483fcf99fb5672b22b4c0"
+      "size": 18936,
+      "sha256": "7ce234a20d4ecc4e8beeb3999f734a3d9bc1e096b21ab0b9c2019bc510713a5c"
     },
     {
       "name": "a6700_desq_off_ram",
       "file": "a6700_desq_off_ram.so",
-      "size": 19272,
-      "sha256": "2f5805e8391cac26ec39e28c942b012e5562eac450dc1aaea12ae540c44fad6d"
+      "size": 19768,
+      "sha256": "52f2a918d72706bd40a05b1bd9f0394d4ab11350d5edf9c420750b896dc66212"
     }
   ]
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import plistlib
+import struct
 import subprocess
 import sys
 import tempfile
@@ -385,6 +386,90 @@ class WildcardV2UpgradesTests(unittest.TestCase):
         for name, blob in (("restore", restore_bin), ("looks", looks_bin)):
             self.assertIn(s28, blob, f"{name} missing factory slot 28 bytes")
             self.assertIn(s29, blob, f"{name} missing factory slot 29 bytes")
+
+    def test_v21_root_cause_fixes_and_binary_safety(self):
+        # 1. APPFW_SEQ_IS_RUNNING_OFF (0x32C7694 = CANCEL_SEQUENCE!) must be completely GONE,
+        #    and APPFW_SEQ_FIND_PENDING_OFF (0x328BA30) used in both reload helpers.
+        for src_path in (
+            REPO_ROOT / "wildpilot" / "src" / "pilot_wildcard_menu.c",
+            REPO_ROOT / "src" / "a6700_og_menu_ram.c",
+        ):
+            src_txt = src_path.read_text(encoding="utf-8")
+            self.assertNotIn("32c7694", src_txt.lower(), f"{src_path.name} still references CANCEL_SEQUENCE 0x32C7694!")
+            self.assertIn("0x328BA30ULL", src_txt, f"{src_path.name} missing APPFW_SEQ_FIND_PENDING_OFF 0x328BA30")
+            self.assertNotIn("is_running_fn", src_txt, f"{src_path.name} still declares is_running_fn")
+
+        wp_menu = (REPO_ROOT / "wildpilot" / "pilot" / "pilot_wildcard_menu.so").read_bytes()
+        og_menu = (REPO_ROOT / "payloads" / "a6700_og_menu_ram.so").read_bytes()
+        looks_bin = (REPO_ROOT / "payloads" / "a6700_looks_pack_ram.so").read_bytes()
+
+        # 2. MenuUI v0.4.0 (v1) + toast + MoviePlayer::PbStart/ChangeContents self-heal hooks + IPI-IF strings
+        for sym in (
+            b"pilot_ui_register_menu_v1\x00",
+            b"pilot_ui_register_menu_v2\x00",
+            b"pilot_ui_text_show_v1\x00",
+            b"WILDCARD_PB_HEAL\x00",
+            b"WILDCARD_IPIIF_GUARD\x00",
+        ):
+            self.assertIn(sym, wp_menu, f"pilot_wildcard_menu.so missing {sym!r}")
+        for sym in (b"a6700_set_ipiif_force\x00", b"a6700_mark_lcd_dirty\x00"):
+            self.assertIn(sym, og_menu, f"a6700_og_menu_ram.so missing {sym!r}")
+            self.assertIn(sym, looks_bin, f"a6700_looks_pack_ram.so missing {sym!r}")
+
+        # 3. MoviePlayer::PbStart (0xe05f0) and ChangeContents (0xdee40) prologue guards in .rodata
+        self.assertIn(bytes([0xFD, 0x7B, 0xBC, 0xA9, 0x81, 0x01, 0x80, 0x52]), wp_menu)
+        self.assertIn(bytes([0xFD, 0x7B, 0xBB, 0xA9, 0x81, 0x01, 0x80, 0x52]), wp_menu)
+
+        # 4. AArch64 movz/movk immediates: 0x011E0F4A (IPI-IF force), 0x01214752 (LCD dirty),
+        #    0x2ABA18 (PbStart GOT), 0x2AA4C8 (ChangeContents GOT)
+        def mov_imms(elf: bytes) -> set[int]:
+            regs: dict[int, int] = {}
+            out: set[int] = set()
+            for off in range(0, len(elf) - 3, 4):
+                w = struct.unpack_from("<I", elf, off)[0]
+                if ((w >> 23) & 0x3F) == 0b100101:
+                    opc, hw, imm16, rd = (w >> 29) & 3, (w >> 21) & 3, (w >> 5) & 0xFFFF, w & 0x1F
+                    if opc == 2:
+                        regs[rd] = imm16 << (hw * 16)
+                        out.add(regs[rd])
+                    elif opc == 3 and rd in regs:
+                        mask = 0xFFFF << (hw * 16)
+                        regs[rd] = (regs[rd] & ~mask) | (imm16 << (hw * 16))
+                        out.add(regs[rd])
+                elif ((w >> 24) & 0x1F) == 0b10001 and ((w >> 22) & 3) in (0, 1):
+                    op = (w >> 30) & 1
+                    sh = 12 if ((w >> 22) & 1) else 0
+                    imm12 = ((w >> 10) & 0xFFF) << sh
+                    rn, rd = (w >> 5) & 0x1F, w & 0x1F
+                    if rn in regs:
+                        regs[rd] = regs[rn] - imm12 if op else regs[rn] + imm12
+                        out.add(regs[rd])
+            return out
+
+        wp_imms = mov_imms(wp_menu)
+        lp_imms = mov_imms(looks_bin)
+        for addr in (0x011E0F4A, 0x01214752, 0x2ABA18, 0x2AA4C8):
+            self.assertIn(addr, wp_imms, f"pilot_wildcard_menu.so missing AArch64 immediate {hex(addr)}")
+        for addr in (0x011E0F4A, 0x01214752):
+            self.assertIn(addr, lp_imms, f"a6700_looks_pack_ram.so missing AArch64 immediate {hex(addr)}")
+
+        # 5. All 7 ZpdController L0 SensorIF height words + 4 extra LCD/EVF/HDMI AF rects embedded
+        zpd_specs = [
+            (0x00D4AC00, b"\x56\x00\x00\x00", b"\x62\x00\x00\x00"),
+            (0x00D4AC10, b"\xAF\x0D\x00\x00", b"\xCB\x0F\x00\x00"),
+            (0x00D4AC24, b"\x12\x00\x92\x00", b"\x12\x00\x9E\x00"),
+            (0x00D4AE80, b"\xE1\x0D\x00\x00", b"\xF1\x0F\x00\x00"),
+            (0x00D4B0E0, b"\x54\x00\x00\x00", b"\x60\x00\x00\x00"),
+            (0x00D4B0F0, b"\xED\x0C\x00\x00", b"\x39\x0F\x00\x00"),
+            (0x00D4B104, b"\x12\x00\x90\x00", b"\x12\x00\x9C\x00"),
+        ]
+        for bname, blob in (("pilot_wildcard_menu.so", wp_menu), ("a6700_og_menu_ram.so", og_menu)):
+            for va, stk, tgt in zpd_specs:
+                self.assertIn(struct.pack("<I", va), blob, f"{bname} missing ZPD VA {hex(va)}")
+                self.assertIn(stk, blob, f"{bname} missing ZPD stock for {hex(va)}")
+                self.assertIn(tgt, blob, f"{bname} missing ZPD target for {hex(va)}")
+            for rect_va in (0x00E99E88, 0x00E99EE8, 0x00E99E48, 0x00E99EA8):
+                self.assertIn(struct.pack("<I", rect_va), blob, f"{bname} missing AF rect VA {hex(rect_va)}")
 
     def test_android_assets_payloads_synced_with_manifest(self):
         manifest = runner.load_manifest_hashes()

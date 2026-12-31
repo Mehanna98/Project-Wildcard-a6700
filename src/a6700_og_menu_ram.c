@@ -144,7 +144,7 @@
 #define APPFW_GET_SEQ_MGR_OFF       0x328B434ULL
 #define APPFW_SEQ_SET_MOVIE_FMT_OFF 0x33164ACULL
 #define APPFW_SEQ_DISP_UPDATE_OFF   0x33CDE20ULL
-#define APPFW_SEQ_IS_RUNNING_OFF    0x32C7694ULL
+#define APPFW_SEQ_FIND_PENDING_OFF  0x328BA30ULL
 #define APPFW_SEQ_ID_MOVIE_FMT      0xCAU
 #define APPFW_SEQ_ID_DISP_UPDATE    0x32FU
 
@@ -514,6 +514,8 @@ static fn_get_look_pack_t   g_get_desq_on;
 static fn_apply_look_pack_t g_apply_desq;
 static fn_apply_look_pack_t g_apply_og_ddx;
 static fn_apply_look_pack_t g_apply_dmmyc;
+static fn_apply_look_pack_t g_set_ipiif_force;
+static fn_get_look_pack_t   g_mark_lcd_dirty;
 static volatile int         g_og_sq_warn;
 
 static u64 g_appfw_base;
@@ -789,7 +791,7 @@ static int pb_dry_check_sites(void) {
     const u8 *pd = g_pb_data_va + (OG_PB_DATA_SITE_OFF - OG_PB_DATA_PAGE_OFF);
     return mem_eq(pd, OG_PB_DATA_OLD, 4U) || mem_eq(pd, OG_PB_DATA_NEW, 4U);
 }
-static void pb_write_sites(int enable) {
+static void pb_write_sites(int enable, int with_50p_pool) {
     u8 *pd = g_pb_data_va + (OG_PB_DATA_SITE_OFF - OG_PB_DATA_PAGE_OFF);
     if (!enable && !mem_eq(pd, OG_PB_DATA_OLD, 4U)) {
         __atomic_store_n((volatile u32 *)pd, rd_u32(OG_PB_DATA_OLD), __ATOMIC_RELEASE);
@@ -798,7 +800,7 @@ static void pb_write_sites(int enable) {
     int touched_c = 0;
     for (u32 i = 0; i < OG_PB_CODE_SITE_COUNT; i++) {
         const struct og_pb_code_site *s = &OG_PB_CODE_SITES[i];
-        const u8 *want = enable ? s->target : s->stock;
+        const u8 *want = (enable && (i < 7U || with_50p_pool)) ? s->target : s->stock;
         u8 *p = g_pb_code[s->page_idx].page_va + (s->file_off - OG_PB_CODE_PAGES[s->page_idx].page_off);
         if (!mem_eq(p, want, 4U)) {
             __atomic_store_n((volatile u32 *)p, rd_u32(want), __ATOMIC_RELEASE);
@@ -811,10 +813,10 @@ static void pb_write_sites(int enable) {
         clean_dcache_range((u64)pd, 4ULL);
     }
 }
-static int pb_verify_sites(i64 av_fd, int enable) {
+static int pb_verify_sites(i64 av_fd, int enable, int with_50p_pool) {
     for (u32 i = 0; i < OG_PB_CODE_SITE_COUNT; i++) {
         const struct og_pb_code_site *s = &OG_PB_CODE_SITES[i];
-        const u8 *want = enable ? s->target : s->stock;
+        const u8 *want = (enable && (i < 7U || with_50p_pool)) ? s->target : s->stock;
         const u8 *cur = g_pb_code[s->page_idx].page_va + (s->file_off - OG_PB_CODE_PAGES[s->page_idx].page_off);
         if (!mem_eq(cur, want, 4U) || !av_kview_eq(av_fd, s->file_off, want, 4U)) return 0;
     }
@@ -823,28 +825,41 @@ static int pb_verify_sites(i64 av_fd, int enable) {
            av_kview_eq(av_fd, OG_PB_DATA_SITE_OFF, wd, 4U);
 }
 static const u8 DESQ_LCD_M1_RECT[8] = { 0x00, 0x00, 0x54, 0x00, 0x80, 0x02, 0x38, 0x01 };
+static const u8 DESQ_EVF_M1_RECT[8] = { 0x00, 0x00, 0x65, 0x00, 0x80, 0x02, 0x16, 0x01 };
+static int is_desq_lcdfill(u32 idx, const u8 *p) {
+    if (!p) return 0;
+    if (idx == 1U || idx == 2U) return mem_eq(p, DESQ_LCD_M1_RECT, 8U);
+    if (idx == 3U || idx == 4U) return mem_eq(p, DESQ_EVF_M1_RECT, 8U);
+    return 0;
+}
 
-static int og_write_cp_cells(int enable, int is_pal) {
-    for (u32 i = 0; i < OG_CP_CELL_COUNT; i++) {
-        const struct og_cp_cell *c = &OG_CP_CELLS[i];
-        const u8 *want = enable ? c->target : c->stock;
-        u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
-        if (!p || !mem_eq(p, want, c->len)) { if (!cp_dma_write_contig(c->cp_va, want, c->len)) return 0; }
+static int cp_cells_dry_ok(const struct og_cp_cell *arr, u32 n) {
+    for (u32 i = 0; i < n; i++) {
+        u8 *p = cp_dma_read_span(arr[i].cp_va, arr[i].len, 0, 0);
+        if (!p || (!mem_eq(p, arr[i].stock, arr[i].len) && !mem_eq(p, arr[i].target, arr[i].len))) return 0;
     }
-    if (is_pal) {
-        for (u32 i = 0; i < OG_CP50_CELL_COUNT; i++) {
-            const struct og_cp_cell *c = &OG_CP50_CELLS[i];
-            const u8 *want = enable ? c->target : c->stock;
-            u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
-            if (!p || !mem_eq(p, want, c->len)) { if (!cp_dma_write_contig(c->cp_va, want, c->len)) return 0; }
+    return 1;
+}
+static int cp_cells_write(const struct og_cp_cell *arr, u32 n, int enable) {
+    for (u32 i = 0; i < n; i++) {
+        const u8 *want = enable ? arr[i].target : arr[i].stock;
+        u8 *p = cp_dma_read_span(arr[i].cp_va, arr[i].len, 0, 0);
+        if (!p || !mem_eq(p, want, arr[i].len)) {
+            if (!cp_dma_write_contig(arr[i].cp_va, want, arr[i].len)) return 0;
         }
     }
+    return 1;
+}
+static int og_write_cp_cells(int enable, int is_pal) {
+    if (!cp_cells_write(OG_CP_CELLS, OG_CP_CELL_COUNT, enable)) return 0;
+    if (is_pal && !cp_cells_write(OG_CP50_CELLS, OG_CP50_CELL_COUNT, enable)) return 0;
+    if (!cp_cells_write(OG_ZPD_CELLS, OG_ZPD_CELL_COUNT, enable)) return 0;
     for (u32 i = 0; i < OG_LCDFILL_CELL_COUNT; i++) {
         const struct og_cp_cell8 *c = &OG_LCDFILL_CELLS[i];
         const u8 *want = enable ? c->target : c->stock;
         u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
-        /* Preserve De-Squeeze AF/TRK rect (0,84,640,312) on LCD while De-Squeeze is ON! */
-        if (i >= 1U && p && mem_eq(p, DESQ_LCD_M1_RECT, 8U)) continue;
+        /* Preserve De-Squeeze AF/TRK rects on LCD and EVF while De-Squeeze is ON! */
+        if (is_desq_lcdfill(i, p)) continue;
         if (!p || !mem_eq(p, want, c->len)) { if (!cp_dma_write_contig(c->cp_va, want, c->len)) return 0; }
     }
     return 1;
@@ -913,7 +928,7 @@ static int og_write_ap_m19(int enable, u8 *av_map) {
     return 1;
 }
 
-static int og_run_toggle_atomic(int enable) {
+static int og_run_toggle_atomic(int enable, int dmmyc_ok) {
     int ok = 0;
     u32 dmm_handle = 0;
     g_cp_phys = g_dmm_alloc(CP_PAGE, &dmm_handle);
@@ -931,11 +946,11 @@ static int og_run_toggle_atomic(int enable) {
 
     i64 av_fd = sys_open("/dev/mem", O_RDWR, 0);
     if (av_fd < 0) {
-        sys_munmap((void *)cp_map, cp_maplen); sys_close(cp_fd); g_dmm_free(dmm_handle); return 0;
+        sys_munmap((void *)cp_map, cp_maplen); sys_close(cp_fd); g_dmm_free(dmm_handle); g_cp_buf = 0; return 0;
     }
     i64 av_map_raw = sys_mmap_rw(av_fd, OG_AVCAM_PATCH_MAP_HI, OG_AVCAM_PHYS);
     if (av_map_raw == -1) {
-        sys_close(av_fd); sys_munmap((void *)cp_map, cp_maplen); sys_close(cp_fd); g_dmm_free(dmm_handle); return 0;
+        sys_close(av_fd); sys_munmap((void *)cp_map, cp_maplen); sys_close(cp_fd); g_dmm_free(dmm_handle); g_cp_buf = 0; return 0;
     }
     u8 *av_map = (u8 *)av_map_raw;
     if (!pb_map_all(av_fd)) goto out_unmap;
@@ -955,22 +970,13 @@ static int og_run_toggle_atomic(int enable) {
     if (is_pal < 0) goto out_unmap;
 
     /* PASS 1: Dry-verify every site is strictly STOCK or TARGET before writing 1 byte */
-    for (u32 i = 0; i < OG_CP_CELL_COUNT; i++) {
-        const struct og_cp_cell *c = &OG_CP_CELLS[i];
-        u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
-        if (!p || (!mem_eq(p, c->stock, c->len) && !mem_eq(p, c->target, c->len))) goto out_unmap;
-    }
-    if (is_pal) {
-        for (u32 i = 0; i < OG_CP50_CELL_COUNT; i++) {
-            const struct og_cp_cell *c = &OG_CP50_CELLS[i];
-            u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
-            if (!p || (!mem_eq(p, c->stock, c->len) && !mem_eq(p, c->target, c->len))) goto out_unmap;
-        }
-    }
+    if (!cp_cells_dry_ok(OG_CP_CELLS, OG_CP_CELL_COUNT)) goto out_unmap;
+    if (is_pal && !cp_cells_dry_ok(OG_CP50_CELLS, OG_CP50_CELL_COUNT)) goto out_unmap;
+    if (!cp_cells_dry_ok(OG_ZPD_CELLS, OG_ZPD_CELL_COUNT)) goto out_unmap;
     for (u32 i = 0; i < OG_LCDFILL_CELL_COUNT; i++) {
         const struct og_cp_cell8 *c = &OG_LCDFILL_CELLS[i];
         u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
-        int is_desq = (i >= 1U && p && mem_eq(p, DESQ_LCD_M1_RECT, 8U));
+        int is_desq = is_desq_lcdfill(i, p);
         if (!p || (!mem_eq(p, c->stock, c->len) && !mem_eq(p, c->target, c->len) && !is_desq)) goto out_unmap;
     }
     for (u32 i = 0; i < OG_ISP_REC_COUNT; i++) {
@@ -1020,18 +1026,20 @@ static int og_run_toggle_atomic(int enable) {
     /* PASS 2: Strict hardware dependency order!
      *   Enabling  (enable==1): cold AP (M19 + PB code->data) FIRST, then live CP (cells -> ISP/Drv -> SizeTbl LAST)
      *   Disabling (enable==0): live CP in REVERSE (SizeTbl -> ISP/Drv -> cells) FIRST, then PB (data->code) + AP M19 */
+    int pb_touched = 0;
     if (enable) {
         if (!og_write_ap_m19(1, av_map)) goto out_unmap;
-        pb_write_sites(1);
+        pb_write_sites(1, dmmyc_ok);
+        pb_touched = 1;
         if (!og_write_cp_cells(1, is_pal) || !og_write_cp_isp_drv(1, is_pal) || !og_write_cp_sizetbl(1)) goto out_unmap;
     } else {
         if (!og_write_cp_sizetbl(0) || !og_write_cp_isp_drv(0, is_pal) || !og_write_cp_cells(0, is_pal)) goto out_unmap;
-        pb_write_sites(0);
+        pb_write_sites(0, 1);
         if (!og_write_ap_m19(0, av_map)) goto out_unmap;
     }
 
     /* PASS 3: Verify key sites end-to-end incl. pread64 kernel view! */
-    if (!pb_verify_sites(av_fd, enable)) goto out_unmap;
+    if (!pb_verify_sites(av_fd, enable, enable ? dmmyc_ok : 1)) goto out_unmap;
     for (u32 i = 0; i < OG_AVCAM_BLOB_COUNT; i++) {
         const struct og_av_patch *p = &OG_AVCAM_BLOBS[i];
         const u8 *want = enable ? p->target : p->stock;
@@ -1045,6 +1053,9 @@ static int og_run_toggle_atomic(int enable) {
     ok = 1;
 
 out_unmap:
+    if (!ok && enable && pb_touched) {
+        pb_write_sites(0, 1);
+    }
     pb_unmap_all();
     sys_munmap((void *)av_map_raw, OG_AVCAM_PATCH_MAP_HI);
     sys_close(av_fd);
@@ -1501,16 +1512,15 @@ static int pb_run_toggle_atomic(int enable) {
     u64 mva = find_mapped_slice("/libmpr.so", ms->file_off, ms->len, 1u, 0, 0, 0);
     if (!mva || (!mem_eq((const u8 *)mva, ms->stock, ms->len) && !mem_eq((const u8 *)mva, ms->target, ms->len))) goto out_pb;
 
-    /* Safe hardware order: enable = libmpr -> PB(code->data) -> dmmyc; disable = dmmyc -> PB(data->code) -> libmpr */
+    /* Safe hardware order: enable = libmpr -> dmmyc -> PB(code->data); disable = PB(data->code) -> libmpr -> dmmyc */
     if (enable && !mem_eq((const u8 *)mva, ms->target, ms->len) && !cow_write_libmpr(ms->file_off, ms->target, ms->len))
         goto out_pb;
-    if (!enable && g_apply_dmmyc) (void)g_apply_dmmyc(0);
-    pb_write_sites(enable);
-    if (enable && g_apply_dmmyc) (void)g_apply_dmmyc(1);
-    if (!enable && !mem_eq((const u8 *)mva, ms->stock, ms->len) && !cow_write_libmpr(ms->file_off, ms->stock, ms->len))
-        goto out_pb;
-
-    ok = pb_verify_sites(av_fd, enable);
+    int with_pool = enable ? (g_apply_dmmyc ? g_apply_dmmyc(1) : 0) : 1;
+    pb_write_sites(enable, with_pool);
+    ok = pb_verify_sites(av_fd, enable, with_pool);
+    if (ok && !enable && !mem_eq((const u8 *)mva, ms->stock, ms->len) && !cow_write_libmpr(ms->file_off, ms->stock, ms->len))
+        ok = 0;
+    if (ok && !enable && g_apply_dmmyc) (void)g_apply_dmmyc(0);
 
 out_pb:
     pb_unmap_all();
@@ -1523,33 +1533,34 @@ static void reload_display_only(void) {
     if (!g_appfw_base || !g_usleep) return;
     typedef void *(*get_seq_mgr_fn)(void);
     typedef void  (*start_disp_fn)(void *mgr, u32 seq_id, void *arg, u32 flag);
-    typedef int   (*is_running_fn)(void *mgr, u32 seq_id);
+    typedef void *(*find_pending_fn)(void *mgr, u32 seq_id);
     void *mgr = ((get_seq_mgr_fn)(g_appfw_base + APPFW_GET_SEQ_MGR_OFF))();
     if (!mgr) return;
     ((start_disp_fn)(g_appfw_base + APPFW_SEQ_DISP_UPDATE_OFF))(mgr, APPFW_SEQ_ID_DISP_UPDATE, 0, 1U);
     g_usleep(50000U);
-    is_running_fn is_run = (is_running_fn)(g_appfw_base + APPFW_SEQ_IS_RUNNING_OFF);
-    for (u32 w = 0; w < 30U && is_run(mgr, APPFW_SEQ_ID_DISP_UPDATE); w++) g_usleep(50000U);
+    find_pending_fn find_p = (find_pending_fn)(g_appfw_base + APPFW_SEQ_FIND_PENDING_OFF);
+    for (u32 w = 0; w < 30U && find_p(mgr, APPFW_SEQ_ID_DISP_UPDATE) != 0; w++) g_usleep(50000U);
 }
 static void reload_movie_pipeline(void) {
     if (!g_appfw_base || !g_usleep) return;
     typedef void *(*get_seq_mgr_fn)(void);
     typedef void  (*start_seq_fn)(void *mgr, u32 seq_id, void *arg);
-    typedef int   (*is_running_fn)(void *mgr, u32 seq_id);
+    typedef void *(*find_pending_fn)(void *mgr, u32 seq_id);
     void *mgr = ((get_seq_mgr_fn)(g_appfw_base + APPFW_GET_SEQ_MGR_OFF))();
     if (!mgr) return;
-    start_seq_fn  start_s = (start_seq_fn)(g_appfw_base + APPFW_SEQ_SET_MOVIE_FMT_OFF);
-    is_running_fn is_run  = (is_running_fn)(g_appfw_base + APPFW_SEQ_IS_RUNNING_OFF);
+    start_seq_fn    start_s = (start_seq_fn)(g_appfw_base + APPFW_SEQ_SET_MOVIE_FMT_OFF);
+    find_pending_fn find_p  = (find_pending_fn)(g_appfw_base + APPFW_SEQ_FIND_PENDING_OFF);
     /* Retry seq 0xCA up to 3x if appFw drops it while 0x260/menu transition is busy:
      * a real CP + ISP sensor pipeline reload runs >= 150ms (w >= 2); dropped calls exit in < 50ms. */
     for (u32 attempt = 0; attempt < 3U; attempt++) {
         start_s(mgr, APPFW_SEQ_ID_MOVIE_FMT, 0);
         g_usleep(50000U);
         u32 w = 0;
-        for (; w < 60U && is_run(mgr, APPFW_SEQ_ID_MOVIE_FMT); w++) g_usleep(50000U);
+        for (; w < 60U && find_p(mgr, APPFW_SEQ_ID_MOVIE_FMT) != 0; w++) g_usleep(50000U);
         if (w >= 2U) break;
         if (attempt + 1U < 3U) g_usleep(350000U);
     }
+    if (g_mark_lcd_dirty) (void)g_mark_lcd_dirty();
     reload_display_only();
 }
 
@@ -1866,11 +1877,12 @@ static struct toggle_req g_req;
 static void *og_toggle_worker(void *arg) {
     const struct toggle_req *r = (const struct toggle_req *)arg;
     if (r->kind == 0U) {
+        int dmmyc_ok = 1;
         if (r->value && g_apply_og_ddx) (void)g_apply_og_ddx(1);
-        if (r->value && g_apply_dmmyc)  (void)g_apply_dmmyc(1);
-        int ok = og_run_toggle_atomic(r->value);
+        if (r->value) dmmyc_ok = g_apply_dmmyc ? g_apply_dmmyc(1) : 0;
+        int ok = og_run_toggle_atomic(r->value, dmmyc_ok);
         if (!ok && r->value) {
-            if (g_apply_dmmyc)  (void)g_apply_dmmyc(0);
+            if (dmmyc_ok && g_apply_dmmyc) (void)g_apply_dmmyc(0);
             if (g_apply_og_ddx) (void)g_apply_og_ddx(0);
         }
         if (ok && !r->value) {
@@ -1882,7 +1894,9 @@ static void *og_toggle_worker(void *arg) {
             __atomic_store_n(&g_pb_on, r->value, __ATOMIC_RELEASE);
             __atomic_store_n(&g_og_fps_warn, 0, __ATOMIC_RELEASE);
             __atomic_store_n(&g_og_sq_warn, 0, __ATOMIC_RELEASE);
+            if (g_set_ipiif_force) (void)g_set_ipiif_force(1);
             reload_movie_pipeline();
+            if (g_set_ipiif_force) (void)g_set_ipiif_force(0);
         }
         g_row_val_str[0] = ok ? (r->value ? "ON" : "OFF") : "ERR";
         if (ok) g_row_val_str[1] = r->value ? "ON" : "OFF";
@@ -1936,7 +1950,7 @@ static void *og_sq_watcher(void *arg) {
         if (og && og_is_sq_or_tl()) {
             if (__atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQ_REL) == 0) {
                 if (__atomic_load_n(&g_og_on, __ATOMIC_ACQUIRE) && og_is_sq_or_tl()) {
-                    if (og_run_toggle_atomic(0)) {
+                    if (og_run_toggle_atomic(0, 0)) {
                         if (g_apply_dmmyc)  (void)g_apply_dmmyc(0);
                         if (g_apply_og_ddx) (void)g_apply_og_ddx(0);
                         __atomic_store_n(&g_og_on, 0, __ATOMIC_RELEASE);
@@ -1955,9 +1969,11 @@ static void *og_sq_watcher(void *arg) {
 
 static void dispatch_og_toggle(u32 row, int enable) {
     if (row == 1U) {
+        if (__atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQ_REL) != 0) return;
         int ok = pb_run_toggle_atomic(enable);
         if (ok) __atomic_store_n(&g_pb_on, enable, __ATOMIC_RELEASE);
         g_row_val_str[1] = ok ? (enable ? "ON" : "OFF") : "ERR";
+        __atomic_store_n(&g_busy, 0, __ATOMIC_RELEASE);
         return;
     }
     if (row == 2U) {
@@ -2199,6 +2215,19 @@ static void og_enter_293_hook(void *ctrl, const u32 *source) {
     }
     og_busy_on_293_enter(ctrl, source_id);
 }
+static void resolve_looks_syms(void) {
+    if (!g_libjit_base) return;
+    fn_dlsym_t fn_dlsym = (fn_dlsym_t)(g_libjit_base + LIBJIT_PLT_DLSYM);
+    g_get_look_pack   = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_look_pack");
+    g_apply_look_pack = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_look_pack");
+    g_get_look_str    = (fn_get_look_str_t)fn_dlsym((void *)0, "a6700_get_look_str");
+    g_get_desq_on     = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_desq_on");
+    g_apply_desq      = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_desq");
+    g_apply_og_ddx    = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_og_ddx");
+    g_apply_dmmyc     = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_dmmyc");
+    g_set_ipiif_force = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_set_ipiif_force");
+    g_mark_lcd_dirty  = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_mark_lcd_dirty");
+}
 static void *og_ctrl_293_hook(void *buf, void *a1, void *a2, void *a3, u32 a4) {
     int grp = cur_our_group();
     if (!grp) {
@@ -2208,16 +2237,7 @@ static void *og_ctrl_293_hook(void *buf, void *a1, void *a2, void *a3, u32 a4) {
         g_in_our_293 = 1;
         g_our_2a7_kind = 0;
         if (!__atomic_load_n(&g_busy, __ATOMIC_ACQUIRE)) {
-            if ((!g_apply_look_pack || !g_get_look_str) && g_libjit_base) {
-                fn_dlsym_t fn_dlsym = (fn_dlsym_t)(g_libjit_base + LIBJIT_PLT_DLSYM);
-                g_get_look_pack   = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_look_pack");
-                g_apply_look_pack = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_look_pack");
-                g_get_look_str    = (fn_get_look_str_t)fn_dlsym((void *)0, "a6700_get_look_str");
-                g_get_desq_on     = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_desq_on");
-                g_apply_desq      = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_desq");
-    g_apply_og_ddx    = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_og_ddx");
-    g_apply_dmmyc     = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_dmmyc");
-            }
+            if (!g_apply_look_pack || !g_get_look_str) resolve_looks_syms();
             if (grp == 2 && g_get_look_pack) {
                 int lp = g_get_look_pack();
                 if (lp >= 0 && lp < (int)LOOK_PACK_COUNT)
@@ -2501,13 +2521,7 @@ static int install_og_menu_ui(void) {
     g_pthread_create  = (fn_pthread_create_t)fn_dlsym((void *)0, "pthread_create");
     g_pthread_detach  = (fn_pthread_detach_t)fn_dlsym((void *)0, "pthread_detach");
     g_usleep          = (fn_usleep_t)fn_dlsym((void *)0, "usleep");
-    g_get_look_pack   = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_look_pack");
-    g_apply_look_pack = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_look_pack");
-    g_get_look_str    = (fn_get_look_str_t)fn_dlsym((void *)0, "a6700_get_look_str");
-    g_get_desq_on     = (fn_get_look_pack_t)fn_dlsym((void *)0, "a6700_get_desq_on");
-    g_apply_desq      = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_desq");
-    g_apply_og_ddx    = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_og_ddx");
-    g_apply_dmmyc     = (fn_apply_look_pack_t)fn_dlsym((void *)0, "a6700_apply_dmmyc");
+    resolve_looks_syms();
     if (!g_orig_set_rid || !g_orig_set_cstr) { out_s("RESULT=ABORT_TEXTSPRITE_SYM\n"); return 0; }
     g_look_pack = g_get_look_pack ? g_get_look_pack() : -1;
     g_desq_on   = g_get_desq_on   ? g_get_desq_on()   : -1;

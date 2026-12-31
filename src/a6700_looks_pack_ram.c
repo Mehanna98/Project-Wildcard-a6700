@@ -344,7 +344,7 @@ static void cp_unlock(void) { __atomic_store_n(&g_cp_lock, 0, __ATOMIC_RELEASE);
 
 __attribute__((noinline))
 static u8 *cp_dma_read_span(u32 cp_va, u32 len, u32 *out_aligned_va, u32 *out_dma_len) {
-    if (cp_va < OG_CP_LO || (cp_va + len) > OG_CP_HI) return 0;
+    if (cp_va < OG_CP_LO || ((u64)cp_va + (u64)len) > (u64)OG_CP_HI) return 0;
     u32 al_start = cp_va & ~0x3FU;
     u32 al_end   = (cp_va + len + 0x3FU) & ~0x3FU;
     u32 dma_len  = al_end - al_start;
@@ -928,14 +928,14 @@ static int apply_desq_impl(int enable) {
         desq_cpy(orig_rects[i], pr, 8U);
         int valid = (i < 2U)
             ? (mem_eq(pr, DESQ_RECT_LCD_STOCK, 8U) || mem_eq(pr, DESQ_RECT_LCD_OG, 8U) || mem_eq(pr, DESQ_RECT_LCD_M1, 8U))
-            : (mem_eq(pr, DESQ_RECT_EVF_STOCK, 8U) || mem_eq(pr, DESQ_RECT_EVF_M1, 8U));
+            : (mem_eq(pr, DESQ_RECT_EVF_STOCK, 8U) || mem_eq(pr, DESQ_RECT_EVF_OG, 8U) || mem_eq(pr, DESQ_RECT_EVF_M1, 8U));
         if (!valid) goto out;
     }
 
     const u8 want_mode = enable ? 1U : 0U;
     const u8 want_en   = enable ? 1U : 0U;
     const u8 *want_lcd = enable ? DESQ_RECT_LCD_M1 : (og_active ? DESQ_RECT_LCD_OG : DESQ_RECT_LCD_STOCK);
-    const u8 *want_evf = enable ? DESQ_RECT_EVF_M1 : DESQ_RECT_EVF_STOCK;
+    const u8 *want_evf = enable ? DESQ_RECT_EVF_M1 : (og_active ? DESQ_RECT_EVF_OG : DESQ_RECT_EVF_STOCK);
     const u8 want_master[4] = { want_mode, want_en, want_en, want_en };
     const u8 want_dev[2]    = { want_mode, want_en };
     u8 want_disp[16];
@@ -1133,7 +1133,7 @@ static const char *get_look_str_impl(int lp, u32 rid) {
  * Offloaded here so a6700_og_menu_ram.so stays comfortably under 65,536 B.   */
 #define DDX_END_POINT         0x3FFEFFE0U
 #define DDX_MAX_RAW_BYTES     65536U
-#define DDX_MAX_POINTS        65536U
+#define DDX_MAX_POINTS        131072U
 #define DDX_CAVE_BASE         0x01AC1000U
 #define DDX_CAVE_TOTAL        50944U
 #define DDX_HDR_SIZE          16U
@@ -1396,7 +1396,7 @@ static int apply_dmmyc_impl(int enable) {
     u8 *p_eh = cp_dma_read_span(0x019D7BCCU, 4U, 0, 0);
     if (!p_eh) goto out;
     u32 ext_hash = ddx_rd32(p_eh);
-    if (ext_hash < OG_CP_LO || (ext_hash + DMMYC_BUSY_KEY * 8U + 8U) > OG_CP_HI) goto out;
+    if (ext_hash < OG_CP_LO || ((u64)ext_hash + (u64)DMMYC_BUSY_KEY * 8ULL + 8ULL) > (u64)OG_CP_HI) goto out;
     u8 *p_hk = cp_dma_read_span(ext_hash + DMMYC_BUSY_KEY * 8U, 4U, 0, 0);
     if (!p_hk || ddx_rd32(p_hk) != 0U) goto out;
 
@@ -1442,6 +1442,62 @@ out:
     return ok;
 }
 
+#define OG_IPIIF_CTRL_VA   0x011E0F40U
+#define OG_IPIIF_FORCE_VA  0x011E0F4AU
+#define DESQ_DEV_LCD_DIRTY_VA (DESQ_DEV_LCD_BASE + DESQ_DEV_DIRTY_OFF)
+
+static int set_ipiif_force_impl(int enable) {
+    if (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE)) return 0;
+    u32 tries = enable ? 1U : 3U;
+    for (u32 t = 0; t < tries; t++) {
+        int ok = 0;
+        cp_lock();
+        struct cp_session s;
+        if (cp_session_open(&s)) {
+            if (enable) {
+                u8 *p = cp_dma_read_span(OG_IPIIF_CTRL_VA, 16U, 0, 0);
+                if (p) {
+                    int valid = (p[0x0AU] == 0U || p[0x0AU] == 1U);
+                    for (u32 i = 0; i < 16U && valid; i++) {
+                        if (i != 0x0AU && p[i] != 0U) valid = 0;
+                    }
+                    if (valid) {
+                        u8 one = 1U;
+                        ok = (p[0x0AU] == 1U) ? 1 : cp_dma_write_contig(OG_IPIIF_FORCE_VA, &one, 1U);
+                    }
+                }
+            } else {
+                /* Unconditional clear path: do NOT let the 15-byte zero guard block restoring 0x011E0F4A=0! */
+                u8 *pf = cp_dma_read_span(OG_IPIIF_FORCE_VA, 1U, 0, 0);
+                if (pf) {
+                    u8 zero = 0U;
+                    ok = (*pf == 0U) ? 1 : cp_dma_write_contig(OG_IPIIF_FORCE_VA, &zero, 1U);
+                }
+            }
+            cp_session_close(&s);
+        }
+        cp_unlock();
+        if (ok) return 1;
+    }
+    return 0;
+}
+
+static int mark_lcd_dirty_impl(void) {
+    if (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE)) return 0;
+    int ok = 0;
+    cp_lock();
+    struct cp_session s;
+    if (!cp_session_open(&s)) { cp_unlock(); return 0; }
+    u8 *p = cp_dma_read_span(DESQ_DEV_LCD_DIRTY_VA, 1U, 0, 0);
+    if (p && (*p == 0U || *p == 1U)) {
+        u8 one = 1U;
+        ok = (*p == 1U) ? 1 : cp_dma_write_contig(DESQ_DEV_LCD_DIRTY_VA, &one, 1U);
+    }
+    cp_session_close(&s);
+    cp_unlock();
+    return ok;
+}
+
 /* Exported symbols (NEVER referenced internally -> 0 R_AARCH64_GLOB_DAT!) */
 __attribute__((visibility("default"))) int a6700_get_look_pack(void) {
     return get_look_pack_impl();
@@ -1463,6 +1519,12 @@ __attribute__((visibility("default"))) int a6700_apply_og_ddx(int enable) {
 }
 __attribute__((visibility("default"))) int a6700_apply_dmmyc(int enable) {
     return apply_dmmyc_impl(enable);
+}
+__attribute__((visibility("default"))) int a6700_set_ipiif_force(int enable) {
+    return set_ipiif_force_impl(enable);
+}
+__attribute__((visibility("default"))) int a6700_mark_lcd_dirty(void) {
+    return mark_lcd_dirty_impl();
 }
 
 /* ---- Stage 1: Relocate self to volatile RAM /tmp_wbshd & pin globally ---- */

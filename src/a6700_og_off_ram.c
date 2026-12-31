@@ -463,7 +463,17 @@ static void pb_unmap_all(void) {
 
 static u8 g_touched_cells[OG_CP_CELL_COUNT];
 static u8 g_touched_cells50[OG_CP50_CELL_COUNT];
+static u8 g_touched_zpd[OG_ZPD_CELL_COUNT];
 static u8 g_touched_lcdfill[OG_LCDFILL_CELL_COUNT];
+
+static const u8 DESQ_LCD_M1_RECT[8] = { 0x00, 0x00, 0x54, 0x00, 0x80, 0x02, 0x38, 0x01 };
+static const u8 DESQ_EVF_M1_RECT[8] = { 0x00, 0x00, 0x65, 0x00, 0x80, 0x02, 0x16, 0x01 };
+static int is_desq_lcdfill(u32 idx, const u8 *p) {
+    if (!p) return 0;
+    if (idx == 1U || idx == 2U) return mem_eq(p, DESQ_LCD_M1_RECT, 8U);
+    if (idx == 3U || idx == 4U) return mem_eq(p, DESQ_EVF_M1_RECT, 8U);
+    return 0;
+}
 static u8 g_touched_isp[OG_ISP_REC_COUNT];
 static u8 g_touched_col1_drv[OG_COL1_DRV_COUNT];
 static u8 g_touched_drv_830;
@@ -488,6 +498,11 @@ static void rollback_to_og(u8 *av_map, int is_pal) {
     for (u32 i = 0; i < OG_CP50_CELL_COUNT; i++) {
         if (!g_touched_cells50[i]) continue;
         const struct og_cp_cell *c = &OG_CP50_CELLS[i];
+        if (!cp_dma_write_contig(c->cp_va, c->target, c->len)) rb_fail++;
+    }
+    for (u32 i = 0; i < OG_ZPD_CELL_COUNT; i++) {
+        if (!g_touched_zpd[i]) continue;
+        const struct og_cp_cell *c = &OG_ZPD_CELLS[i];
         if (!cp_dma_write_contig(c->cp_va, c->target, c->len)) rb_fail++;
     }
     for (u32 i = 0; i < OG_LCDFILL_CELL_COUNT; i++) {
@@ -737,10 +752,20 @@ __attribute__((visibility("default"))) void _init(void) {
             }
         }
     }
+    for (u32 i = 0; i < OG_ZPD_CELL_COUNT; i++) {
+        const struct og_cp_cell *c = &OG_ZPD_CELLS[i];
+        u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
+        if (!p) { pre_errs++; continue; }
+        if (mem_eq(p, c->target, c->len)) to_restore++;
+        else if (!mem_eq(p, c->stock, c->len)) {
+            out_s("PRE_FAIL zpd="); out_s(c->name); out_s("\n"); pre_errs++;
+        }
+    }
     for (u32 i = 0; i < OG_LCDFILL_CELL_COUNT; i++) {
         const struct og_cp_cell8 *c = &OG_LCDFILL_CELLS[i];
         u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
         if (!p) { pre_errs++; continue; }
+        if (is_desq_lcdfill(i, p)) continue;
         if (mem_eq(p, c->target, c->len)) to_restore++;
         else if (!mem_eq(p, c->stock, c->len)) {
             out_s("PRE_FAIL lcdfill="); out_s(c->name); out_s("\n"); pre_errs++;
@@ -824,6 +849,7 @@ __attribute__((visibility("default"))) void _init(void) {
 
     u32 total_sites = OG_CP_CELL_COUNT
                     + (is_pal ? OG_CP50_CELL_COUNT : 0U)
+                    + OG_ZPD_CELL_COUNT
                     + OG_LCDFILL_CELL_COUNT
                     + (is_pal ? OG_ISP_REC_COUNT : 2U)
                     + OG_COL1_DRV_COUNT + (is_pal ? 1U : 0U) + 1U /* sizetbl */
@@ -843,6 +869,7 @@ __attribute__((visibility("default"))) void _init(void) {
     /* ==== PASS 2: Reverse-Order Atomic Restore to STOCK ===================== */
     for (u32 i = 0; i < OG_CP_CELL_COUNT; i++) g_touched_cells[i] = 0;
     for (u32 i = 0; i < OG_CP50_CELL_COUNT; i++) g_touched_cells50[i] = 0;
+    for (u32 i = 0; i < OG_ZPD_CELL_COUNT; i++) g_touched_zpd[i] = 0;
     for (u32 i = 0; i < OG_LCDFILL_CELL_COUNT; i++) g_touched_lcdfill[i] = 0;
     for (u32 i = 0; i < OG_ISP_REC_COUNT; i++) g_touched_isp[i] = 0;
     for (u32 i = 0; i < OG_COL1_DRV_COUNT; i++) g_touched_col1_drv[i] = 0;
@@ -944,8 +971,16 @@ __attribute__((visibility("default"))) void _init(void) {
     for (u32 i = 0; i < OG_LCDFILL_CELL_COUNT && !err; i++) {
         const struct og_cp_cell8 *c = &OG_LCDFILL_CELLS[i];
         u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
+        if (is_desq_lcdfill(i, p)) continue;
         if (p && mem_eq(p, c->stock, c->len)) continue;
         g_touched_lcdfill[i] = 1;
+        if (!cp_dma_write_contig(c->cp_va, c->stock, c->len)) err = 1;
+    }
+    for (u32 i = 0; i < OG_ZPD_CELL_COUNT && !err; i++) {
+        const struct og_cp_cell *c = &OG_ZPD_CELLS[i];
+        u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
+        if (p && mem_eq(p, c->stock, c->len)) continue;
+        g_touched_zpd[i] = 1;
         if (!cp_dma_write_contig(c->cp_va, c->stock, c->len)) err = 1;
     }
     if (is_pal) {
@@ -985,10 +1020,15 @@ __attribute__((visibility("default"))) void _init(void) {
             if (!p || !mem_eq(p, c->stock, c->len)) rb_errs++;
         }
     }
+    for (u32 i = 0; i < OG_ZPD_CELL_COUNT; i++) {
+        const struct og_cp_cell *c = &OG_ZPD_CELLS[i];
+        u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
+        if (!p || !mem_eq(p, c->stock, c->len)) rb_errs++;
+    }
     for (u32 i = 0; i < OG_LCDFILL_CELL_COUNT; i++) {
         const struct og_cp_cell8 *c = &OG_LCDFILL_CELLS[i];
         u8 *p = cp_dma_read_span(c->cp_va, c->len, 0, 0);
-        if (!p || !mem_eq(p, c->stock, c->len)) rb_errs++;
+        if (!p || (!mem_eq(p, c->stock, c->len) && !is_desq_lcdfill(i, p))) rb_errs++;
     }
     for (u32 i = 0; i < OG_ISP_REC_COUNT; i++) {
         const struct og_isp_rec *r = &OG_ISP_RECS[i];

@@ -602,7 +602,7 @@ __attribute__((visibility("default"))) void _init(void) {
         mem_cpy(g_orig_rects[i], pr, 8U);
         int ok = (i < 2U)
             ? (mem_eq(pr, DESQ_RECT_LCD_STOCK, 8U) || mem_eq(pr, DESQ_RECT_LCD_OG, 8U) || mem_eq(pr, DESQ_RECT_LCD_M1, 8U))
-            : (mem_eq(pr, DESQ_RECT_EVF_STOCK, 8U) || mem_eq(pr, DESQ_RECT_EVF_M1, 8U));
+            : (mem_eq(pr, DESQ_RECT_EVF_STOCK, 8U) || mem_eq(pr, DESQ_RECT_EVF_OG, 8U) || mem_eq(pr, DESQ_RECT_EVF_M1, 8U));
         if (!ok) {
             out_s("PRE_FAIL rect_unknown idx="); out_u64(i);
             out_s(" got="); out_hex_bytes(pr, 8U); out_s("\n");
@@ -620,7 +620,7 @@ __attribute__((visibility("default"))) void _init(void) {
     const u8 want_mode = 0U;
     const u8 want_en   = 0U;
     const u8 *want_lcd = og_active ? DESQ_RECT_LCD_OG : DESQ_RECT_LCD_STOCK;
-    const u8 *want_evf = DESQ_RECT_EVF_STOCK;
+    const u8 *want_evf = og_active ? DESQ_RECT_EVF_OG : DESQ_RECT_EVF_STOCK;
 #else
     const u8 want_mode = 1U;
     const u8 want_en   = 1U;

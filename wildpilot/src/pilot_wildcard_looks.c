@@ -912,14 +912,14 @@ static int apply_desq_impl(int enable) {
         desq_cpy(orig_rects[i], pr, 8U);
         int valid = (i < 2U)
             ? (mem_eq(pr, DESQ_RECT_LCD_STOCK, 8U) || mem_eq(pr, DESQ_RECT_LCD_OG, 8U) || mem_eq(pr, DESQ_RECT_LCD_M1, 8U))
-            : (mem_eq(pr, DESQ_RECT_EVF_STOCK, 8U) || mem_eq(pr, DESQ_RECT_EVF_M1, 8U));
+            : (mem_eq(pr, DESQ_RECT_EVF_STOCK, 8U) || mem_eq(pr, DESQ_RECT_EVF_OG, 8U) || mem_eq(pr, DESQ_RECT_EVF_M1, 8U));
         if (!valid) goto out;
     }
 
     const u8 want_mode = enable ? 1U : 0U;
     const u8 want_en   = enable ? 1U : 0U;
     const u8 *want_lcd = enable ? DESQ_RECT_LCD_M1 : (og_active ? DESQ_RECT_LCD_OG : DESQ_RECT_LCD_STOCK);
-    const u8 *want_evf = enable ? DESQ_RECT_EVF_M1 : DESQ_RECT_EVF_STOCK;
+    const u8 *want_evf = enable ? DESQ_RECT_EVF_M1 : (og_active ? DESQ_RECT_EVF_OG : DESQ_RECT_EVF_STOCK);
     const u8 want_master[4] = { want_mode, want_en, want_en, want_en };
     const u8 want_dev[2]    = { want_mode, want_en };
     u8 want_disp[16];

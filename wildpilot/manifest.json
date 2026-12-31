@@ -6,13 +6,13 @@
   "modules": [
     {
       "file": "pilot/pilot_wildcard_looks.so",
-      "size": 46176,
-      "sha256": "81fd2879842b4a3a658affa908129ce65a235033fa67011f0c7f5db1e1aef879"
+      "size": 46256,
+      "sha256": "773a932f2220a85777410d2bc82eec93ab91fbf2e51e909953400223a4e4b407"
     },
     {
       "file": "pilot/pilot_wildcard_menu.so",
-      "size": 75672,
-      "sha256": "d66a94a500c40d2659136e021a1200eab858ff363b4c278b4011f3d1f88c03de"
+      "size": 81440,
+      "sha256": "10a3ac7c6312befb7f8b3dca70a1749fb8e83da6617d06d90f86860605b4f7ad"
     }
   ]
 }
